@@ -794,6 +794,7 @@ mod tests {
             .unwrap();
         let cfg = ScriptConfig { broll_breath_s: 2.0, ..ScriptConfig::default() };
         let mute = |v: i64, a: f64, b: f64| crate::script::ScriptClip {
+            zoom: None,
             exact: false,
             gain_db: None,
             sentences: None,

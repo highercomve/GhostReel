@@ -460,6 +460,7 @@ pub fn lay_out(project: &Project, lines: &[Quote], shots: &[Option<Shot>], targe
         });
 
         let mut clips = vec![ScriptClip {
+            zoom: None,
             exact: false,
             gain_db: None,
             sentences: None,
@@ -477,6 +478,7 @@ pub fn lay_out(project: &Project, lines: &[Quote], shots: &[Option<Shot>], targe
             let picture_s = q.out_s - cut_at;
             let start = (shot.t_s - picture_s / 2.0).max(0.0);
             clips.push(ScriptClip {
+                zoom: None,
                 exact: false,
                 gain_db: None,
                 sentences: None,
@@ -511,6 +513,7 @@ pub fn lay_out(project: &Project, lines: &[Quote], shots: &[Option<Shot>], targe
         });
     }
     Script {
+        zooms: false,
         framing: None,
         captions: None,
         title_style: None,

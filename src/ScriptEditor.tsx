@@ -2,6 +2,7 @@ import { formatDuration as clock, formatDurationText } from "./timeFormat";
 import MediaImage from "./MediaImage";
 import { forwardRef, useCallback, useEffect, useImperativeHandle, useRef, useState, type ReactNode } from "react";
 import MediaBin, { type Pick } from "./editor/MediaBin";
+import LookSection, { ClipZoomField } from "./editor/LookSection";
 import AudioTracksSection from "./editor/AudioTracksSection";
 import { cachedAudioTracks, toggleTrack, type TrackMonitor } from "./editor/audioTracks";
 import TimecodeField from "./editor/TimecodeField";
@@ -899,6 +900,13 @@ const ScriptEditor = forwardRef<ScriptEditorHandle, ScriptEditorProps>(function 
                   </div>
                 </div>
 
+                <ClipZoomField
+                  zoom={clip.zoom}
+                  cutZooms={!!script.zooms}
+                  disabled={!!isAiWorking}
+                  onChange={(zoom) => updateClip(selBeat, selClip, { zoom })}
+                />
+
                 <div className="nle-insp-subtitle">Sound</div>
                 <div className="insp-switch-row">
                   <span className="insp-switch-label">
@@ -1020,8 +1028,8 @@ const ScriptEditor = forwardRef<ScriptEditorHandle, ScriptEditorProps>(function 
               playhead={playhead}
               disabled={isAiWorking}
               cue={selCue}
-              maxChars={script.captions?.max_chars ?? 42}
-              maxLines={script.captions?.max_lines ?? 2}
+              maxChars={script.captions?.max_chars ?? (script.captions?.words ? 18 : 42)}
+              maxLines={script.captions?.max_lines ?? (script.captions?.words ? 1 : 2)}
               editCount={script.caption_edits?.length ?? 0}
               onCueText={(text) => selCue && setScript(patchCueEdit(script, selCue, { text }))}
               onCueTimes={(a, b) => selCue && setScript(retimeCue(script, selCue, a, b))}
@@ -1125,6 +1133,7 @@ const ScriptEditor = forwardRef<ScriptEditorHandle, ScriptEditorProps>(function 
                   </span>
                 )}
               </label>
+              <LookSection script={script} disabled={!!isAiWorking} onChange={setScript} />
               <CutCardSettings
                 script={script}
                 on={cardsOn}

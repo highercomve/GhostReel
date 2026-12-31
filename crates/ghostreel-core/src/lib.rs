@@ -25,6 +25,7 @@ pub mod export;
 pub mod faces;
 pub mod fcpxml;
 pub mod finish;
+pub mod flashes;
 pub mod frames;
 pub mod framing;
 pub mod ghost_service;
@@ -148,3 +149,4 @@ impl From<agents::AgentError> for Error {
 }
 
 pub mod inference;
+pub mod zoom;

@@ -5,6 +5,30 @@ versions follow [SemVer](https://semver.org/) while the project is 0.x (minor = 
 
 ## [Unreleased]
 
+### Added
+
+- **Word-by-word captions** (Cut tab, off by default; `captions.words`): one to three words at a time, the word being
+  said lit in a colour you pick (`captions.highlight`). Times come from the transcript's own word times; a video
+  transcribed before those existed gets them estimated from word length, so transcribe it again for exact ones.
+- **Zooms on the speaker** (Cut tab, off by default; `zooms`): small steps closer (12 %, 25 %) and back at sentence
+  starts while someone talks on screen. Faces stay whole; b-roll, shared screens and hand-drawn crops are left alone.
+  Each clip can have its own zoom or none (Clip tab; a clip's `zoom`). The viewer, renders, FCP7 XML and OTIO agree.
+- `review_render` compares every frame of a render and lists pictures on screen for five frames or fewer, black
+  frames included, with the cut they sit at.
+
+### Changed
+
+- The editing instructions every model gets now ask for a story before clips: five lines (situation, want, obstacle,
+  change, result), beats joined by "but" or "therefore", the best point second, an ending that echoes the opening, and
+  never a new order that changes what someone meant.
+
+### Fixed
+
+- A vertical cut drafted in the chat stays vertical: when the final answer said nothing about shape, the cut was saved
+  in the project's shape. The answer can now say it, and what it leaves out (shape, framing, captions, title and card
+  styles, zooms) stays as the cut had it.
+- FCP7 XML: where a clip changes framing, the picture now cuts in Premiere instead of gliding from one crop to the next.
+
 ## [0.17.0] — 2026-11-16
 
 ### Added

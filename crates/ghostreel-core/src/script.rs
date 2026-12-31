@@ -195,6 +195,10 @@ pub struct ScriptClip {
     /// render levels each clip, and in the live viewer, so a speaker far from the mic can be heard.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub gain_db: Option<f64>,
+    /// How far this clip is zoomed in, 1.0 (not at all) to [`crate::zoom::MAX`]. None = what the cut
+    /// does ([`Script::zooms`]), so 1.0 is how one clip stays out of a cut's zooms.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub zoom: Option<f64>,
 }
 
 /// A clip as it is written: seconds, or sentences, or both (then the seconds win).
@@ -221,6 +225,8 @@ struct ScriptClipWire {
     exact: bool,
     #[serde(default)]
     gain_db: Option<f64>,
+    #[serde(default)]
+    zoom: Option<f64>,
 }
 
 /// The range a clip or a bed was written with, and the seconds to start from.
@@ -259,6 +265,7 @@ impl TryFrom<ScriptClipWire> for ScriptClip {
         Ok(ScriptClip {
             exact: w.exact,
             gain_db: clamp_gain(w.gain_db),
+            zoom: w.zoom.filter(|z| z.is_finite()).map(|z| z.clamp(1.0, crate::zoom::MAX)),
             video_id: w.video_id,
             in_s,
             out_s,
@@ -598,6 +605,13 @@ pub struct CaptionStyle {
     /// Most lines per cue when cues are built (default 2).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub max_lines: Option<usize>,
+    /// Word by word: one to three words at a time, the one being spoken in `highlight`. Off
+    /// unless asked for.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub words: bool,
+    /// Colour of the word being spoken when `words` is on (`#rrggbb`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub highlight: Option<String>,
 }
 
 impl Default for CaptionStyle {
@@ -610,6 +624,8 @@ impl Default for CaptionStyle {
             y: None,
             max_chars: None,
             max_lines: None,
+            words: false,
+            highlight: None,
         }
     }
 }
@@ -668,6 +684,10 @@ pub struct Script {
     /// The look of this cut's section cards (a beat's own `card` fields win).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub card_style: Option<CardStyle>,
+    /// Small zooms on whoever talks, changed at sentence starts, so a held face is not one still
+    /// picture (see [`crate::zoom`]). Off unless asked for; a clip's own `zoom` wins.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub zooms: bool,
 }
 
 /// Where a beat sits on the cut's timeline: its card (if any) plays from `card_start_s` to
@@ -1325,6 +1345,7 @@ mod tests {
 
         // 1. Empty beats
         let empty_script = Script {
+            zooms: false,
             framing: None,
             captions: None,
             title_style: None,
@@ -1343,6 +1364,7 @@ mod tests {
 
         // 2. Duplicate beat IDs, invalid ranges, VFR warning, missing video
         let bad_script = Script {
+            zooms: false,
             framing: None,
             captions: None,
             title_style: None,
@@ -1362,6 +1384,7 @@ mod tests {
                     title_layout: None,
                     clips: vec![
                         ScriptClip {
+                            zoom: None,
                             exact: false,
                             gain_db: None,
                             sentences: None,
@@ -1374,6 +1397,7 @@ mod tests {
                             tracks: None,
                         },
                         ScriptClip {
+                            zoom: None,
                             exact: false,
                             gain_db: None,
                             sentences: None,
@@ -1397,6 +1421,7 @@ mod tests {
                     on_screen_text: None,
                     title_layout: None,
                     clips: vec![ScriptClip {
+                        zoom: None,
                         exact: false,
                         gain_db: None,
                         sentences: None,
@@ -1437,6 +1462,7 @@ mod tests {
 
         // 1. Cut A: Social Reel (sessionless starter)
         let cut_a = Script {
+            zooms: false,
             framing: None,
             captions: None,
             title_style: None,
@@ -1461,6 +1487,7 @@ mod tests {
 
         // 2. Cut B: Documentary Cut
         let cut_b = Script {
+            zooms: false,
             framing: None,
             captions: None,
             title_style: None,
@@ -1603,6 +1630,7 @@ mod tests {
 
     fn snap_clip(in_s: f64, out_s: f64) -> ScriptClip {
         ScriptClip {
+            zoom: None,
             exact: false,
             gain_db: None,
             sentences: None,
@@ -1633,6 +1661,7 @@ mod tests {
             )
             .unwrap();
         let mut script = Script {
+            zooms: false,
             title: "t".into(),
             target_duration_s: None,
             fps: None,

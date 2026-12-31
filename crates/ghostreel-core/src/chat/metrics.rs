@@ -231,6 +231,7 @@ mod tests {
 
     fn script_of(beats: Vec<Beat>, target: Option<f64>) -> Script {
         Script {
+            zooms: false,
             framing: None,
             captions: None,
             title_style: None,
@@ -262,6 +263,7 @@ mod tests {
 
     fn clip(video_id: i64, in_s: f64, out_s: f64, audio: Audio) -> ScriptClip {
         ScriptClip {
+            zoom: None,
             exact: false,
             gain_db: None,
             sentences: None,

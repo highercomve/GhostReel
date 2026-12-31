@@ -567,6 +567,7 @@ mod tests {
 
     fn bedded_script() -> Script {
         Script {
+            zooms: false,
             framing: None,
             captions: None,
             title_style: None,
@@ -584,6 +585,7 @@ mod tests {
                 on_screen_text: None,
                 title_layout: None,
                 clips: vec![ScriptClip {
+                    zoom: None,
                     exact: false,
                     gain_db: None,
                     sentences: None,
@@ -857,6 +859,7 @@ mod tests {
 
         let mut script = bedded_script();
         script.beats[0].clips[0] = ScriptClip {
+            zoom: None,
             exact: false,
             gain_db: None,
             sentences: None,

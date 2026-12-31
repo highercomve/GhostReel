@@ -875,6 +875,7 @@ mod tests {
 
     fn clip(in_s: f64, out_s: f64, audio: Audio) -> ScriptClip {
         ScriptClip {
+            zoom: None,
             exact: false,
             gain_db: None,
             sentences: None,
@@ -890,6 +891,7 @@ mod tests {
 
     fn script(clips: Vec<ScriptClip>) -> Script {
         Script {
+            zooms: false,
             title: "Test".into(),
             target_duration_s: Some(8.0),
             fps: Some(Fps::new(30, 1)),

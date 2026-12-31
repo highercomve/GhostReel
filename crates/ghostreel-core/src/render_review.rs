@@ -47,6 +47,11 @@ pub struct RenderReview {
     pub path: PathBuf,
     pub duration_s: f64,
     pub cuts: Vec<CutSound>,
+    /// Pictures on screen for only a few frames, from comparing every frame of the file.
+    pub flashes: Vec<crate::flashes::Flash>,
+    /// Why the frames could not be compared (never silently "none found").
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub flashes_error: Option<String>,
     /// Silence from the first frame to the first voice, and from the last voice to the end (s).
     pub head_silence_s: f64,
     pub tail_silence_s: f64,
@@ -183,6 +188,9 @@ fn frames_sheet(ffmpeg: &Path, video: &Path, marks: &[(f64, String)]) -> Option<
     jpeg
 }
 
+/// Most short pictures added to the sheet of cuts.
+const MAX_FLASH_MARKS: usize = 8;
+
 fn rand_suffix() -> u128 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0)
 }
@@ -247,10 +255,25 @@ pub async fn review(
     }
     marks.push(((duration_s - 0.1).max(0.0), "end".to_string()));
 
+    let (scan_ffmpeg, scan_video) = (ffmpeg.clone(), video.to_path_buf());
+    let after_first: Vec<f64> = starts.iter().skip(1).copied().collect();
+    let scanned =
+        tokio::task::spawn_blocking(move || crate::flashes::scan(&scan_ffmpeg, &scan_video, &after_first)).await;
+    let (flashes, flashes_error) = match scanned {
+        Ok(Ok(f)) => (f, None),
+        Ok(Err(e)) => (Vec::new(), Some(e.to_string())),
+        Err(e) => (Vec::new(), Some(e.to_string())),
+    };
+    for f in flashes.iter().take(MAX_FLASH_MARKS) {
+        marks.push((f.t_s + 0.001, format!("{} frames at {:.2}s", f.frames, f.t_s)));
+    }
+
     Ok(RenderReview {
         path: video.to_path_buf(),
         duration_s: r2(duration_s),
         cuts,
+        flashes,
+        flashes_error,
         head_silence_s,
         tail_silence_s,
         cuts_jpeg: frames_sheet(&ffmpeg, video, &marks),
@@ -278,6 +301,21 @@ impl RenderReview {
                 c.silence_before_s,
                 c.silence_after_s
             ));
+        }
+        match (&self.flashes_error, self.flashes.as_slice()) {
+            (Some(e), _) => out.push_str(&format!("frames: not compared ({e})\n")),
+            (None, []) => out.push_str("frames: every one compared, no picture shorter than 6 frames\n"),
+            (None, found) => {
+                out.push_str("frames: pictures on screen for 5 frames or fewer:\n");
+                for f in found {
+                    let at = match f.cut_after {
+                        Some(n) => format!("at the cut {} → {}", n, n + 1),
+                        None => "inside a clip (it may be in the footage: a camera flash, a quick cut)".to_string(),
+                    };
+                    let what = if f.black { "black" } else { "another picture" };
+                    out.push_str(&format!("  {:.2} s: {} frame(s), {what}, {at}\n", f.t_s, f.frames));
+                }
+            }
         }
         match &self.transcript_error {
             Some(e) => out.push_str(&format!("heard: not transcribed ({e})\n")),

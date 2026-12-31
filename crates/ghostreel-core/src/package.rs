@@ -798,6 +798,7 @@ mod tests {
             sources.insert(name.to_string(), path);
         }
         let clip = |video_id: i64, in_s: f64, out_s: f64, audio: script::Audio| script::ScriptClip {
+            zoom: None,
             exact: false,
             gain_db: None,
             sentences: None,
@@ -821,6 +822,7 @@ mod tests {
             card: None,
         };
         let s = Script {
+            zooms: false,
             framing: None,
             captions: None,
             title_style: None,

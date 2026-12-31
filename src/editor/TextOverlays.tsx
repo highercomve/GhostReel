@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 import type { Overlay } from "../api";
-import { anchorTransform, overlayCss, overlayKey } from "./textOverlay";
+import { anchorTransform, overlayCss, overlayKey, wordAt } from "./textOverlay";
 
 /** How close (px) an edge or the middle must come to a guide to snap onto it. */
 const SNAP_PX = 7;
@@ -30,6 +30,8 @@ type Live = { key: string; x: number; y: number; size: number };
 interface Props {
   /** The overlays on screen now (already filtered to the playhead and the on/off switches). */
   items: Overlay[];
+  /** The playhead, for the word a caption lights up. */
+  time: number;
   frameH: number;
   frameRef: React.RefObject<HTMLDivElement | null>;
   editable: boolean;
@@ -44,7 +46,7 @@ interface Props {
  * own layout. Selectable and draggable: move by dragging, resize with Shift-drag or the corner
  * handle; edges snap to the middle lines and the safe margin, with guides while dragging.
  */
-export default function TextOverlays({ items, frameH, frameRef, editable, selected, onSelect, onMove, onResize }: Props) {
+export default function TextOverlays({ items, time, frameH, frameRef, editable, selected, onSelect, onMove, onResize }: Props) {
   const drag = useRef<Drag | null>(null);
   const [live, setLive] = useState<Live | null>(null);
   const [guides, setGuides] = useState<{ v: number[]; h: number[] }>({ v: [], h: [] });
@@ -177,6 +179,8 @@ export default function TextOverlays({ items, frameH, frameRef, editable, select
         const css = overlayCss(o.style, frameH, l?.size);
         const isSel = selected === key;
         const movable = editable && o.kind !== "card";
+        const lit = wordAt(o, time);
+        let n = 0;
         return (
           <div
             key={key}
@@ -200,7 +204,15 @@ export default function TextOverlays({ items, frameH, frameRef, editable, select
           >
             {o.lines.map((line, j) => (
               <div key={j} className="lp-ovl-line">
-                <span style={css.line}>{line}</span>
+                <span style={css.line}>
+                  {lit < 0
+                    ? line
+                    : line.split(/\s+/).map((word, k) => (
+                        <span key={k} style={n++ === lit ? { color: o.highlight } : undefined}>
+                          {k > 0 ? " " : ""}{word}
+                        </span>
+                      ))}
+                </span>
               </div>
             ))}
             {isSel && movable && (

@@ -1889,7 +1889,7 @@ fn script_overlays(script: ghostreel_core::script::Script) -> CmdResult<ghostree
 fn script_framing(script: ghostreel_core::script::Script) -> CmdResult<Vec<ghostreel_core::framing::ClipFraming>> {
     let db = open_db()?;
     let ffmpeg = doctor::locate("ffmpeg");
-    ghostreel_core::framing::plans_for_script(&db, ffmpeg.as_deref(), &script).map_err(err)
+    ghostreel_core::framing::plans_as_played(&db, ffmpeg.as_deref(), &script).map_err(err)
 }
 
 /// WebKitGTK's DMABUF renderer dies with "Error 71 (Protocol error) dispatching to Wayland

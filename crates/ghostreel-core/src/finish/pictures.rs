@@ -254,6 +254,7 @@ pub fn open_on_the_speaker(db: &Db, script: &mut Script) -> usize {
             continue;
         }
         let face = ScriptClip {
+            zoom: None,
             exact: false,
             gain_db: None,
             sentences: None,
@@ -338,6 +339,7 @@ pub fn hold_the_last_picture(db: &Db, project_id: i64, script: &mut Script, cfg:
         if let Some(shot) = closing_shot(db, project_id, script, &heard, cfg.closing_hold_s, &cfg.footage) {
             let beat = script.beats.last_mut().expect("checked above");
             beat.clips.push(ScriptClip {
+                zoom: None,
                 exact: false,
                 gain_db: None,
                 sentences: None,
@@ -374,6 +376,7 @@ pub fn hold_the_last_picture(db: &Db, project_id: i64, script: &mut Script, cfg:
         if let Some(shot) = closing_shot(db, project_id, script, &heard, cfg.closing_hold_s, &cfg.footage) {
             let beat = script.beats.last_mut().expect("checked above");
             beat.clips.push(ScriptClip {
+                zoom: None,
                 exact: false,
                 gain_db: None,
                 sentences: None,
@@ -405,6 +408,7 @@ pub fn hold_the_last_picture(db: &Db, project_id: i64, script: &mut Script, cfg:
     // picture in place left nothing for `drop_closing_picture` to take back, so the next finish saw
     // a longer picture, grew the bed to it, and held two seconds more on top — every repair.
     let hold = ScriptClip {
+        zoom: None,
         exact: false,
         gain_db: None,
         sentences: None,

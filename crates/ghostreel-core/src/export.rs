@@ -163,6 +163,7 @@ mod tests {
             .unwrap();
 
         let script = script::Script {
+            zooms: false,
             framing: None,
             captions: None,
             title_style: None,
@@ -180,6 +181,7 @@ mod tests {
                 on_screen_text: Some("Title".into()),
                 title_layout: None,
                 clips: vec![script::ScriptClip {
+                    zoom: None,
                     exact: false,
                     gain_db: None,
                     sentences: None,
@@ -238,6 +240,7 @@ mod tests {
         }
 
         let script = script::Script {
+            zooms: false,
             framing: None,
             captions: None,
             title_style: None,
@@ -257,6 +260,7 @@ mod tests {
                     title_layout: None,
                     clips: vec![
                         script::ScriptClip {
+                            zoom: None,
                             exact: false,
                             gain_db: Some(6.0),
                             sentences: None,
@@ -269,6 +273,7 @@ mod tests {
                             tracks: None,
                         },
                         script::ScriptClip {
+                            zoom: None,
                             exact: false,
                             gain_db: Some(9.0),
                             sentences: None,
@@ -281,6 +286,7 @@ mod tests {
                             tracks: None,
                         },
                         script::ScriptClip {
+                            zoom: None,
                             exact: false,
                             gain_db: None,
                             sentences: None,
@@ -304,6 +310,7 @@ mod tests {
                     on_screen_text: None,
                     title_layout: None,
                     clips: vec![script::ScriptClip {
+                        zoom: None,
                         exact: false,
                         gain_db: Some(5.0),
                         sentences: None,

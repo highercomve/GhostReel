@@ -8,9 +8,11 @@ pub const INSTRUCTIONS: &str = "GhostReel turns indexed video into an edit. Each
 does; these are the rules for using them to cut well.
 
 HOW TO WORK
-1. get_outline first: the videos, the people, every chapter with a summary. Decide the story there. Write \
-the one argument the cut makes in one sentence; every clip moves it forward and the last one lands it. \
-Strong lines that make a different point belong in a different cut.
+1. get_outline first: the videos, the people, every chapter with a summary. Decide the story there, before \
+any clip. Write the one argument the cut makes in one sentence, then its five lines: the situation, what someone \
+wants, what stands in the way, what changes, the result. Every clip serves one of the five and moves the argument \
+forward; the last one lands it. When the footage has no such turn (a tour, a recap), order it by rising interest \
+instead and do not invent one. Strong lines that make a different point belong in a different cut.
 2. Choose the spoken lines from moments: find_clip_candidates with min_s/max_s the length of one spoken beat \
 (about 4-15 s for a 60 s cut) and the video_ids that carry the story. Code has already made each one whole \
 sentences, and lines code has flagged as off the microphone are kept out; read_cut shows any it missed. You \
@@ -31,6 +33,15 @@ at every cut, a contact sheet of frames. Fix what you hear or see, then review a
 EDITORIAL RULES
 - A hook in the first 3 seconds: open on the most specific moment you have (a name, a story, something that \
 happened), not the most general (\"I love the community\"). One idea per beat; end on a complete thought.
+- Join beats with \"but\" or \"therefore\", never \"and then\": each one complicates or answers the one before. If \
+two beats could swap places unnoticed, the order is not telling a story yet.
+- Of several points, play the second best first and the best second: a cut that rises early is watched longer.
+- Leave the question the hook opens unanswered until the payoff, then answer exactly that question. The last \
+line hands the idea to the viewer and echoes the opening.
+- These are real people. Reordering may never change what someone meant: keep a condition with its claim and an \
+answer with its own question, and never join halves of two sentences into one nobody said.
+- Something on screen changes every 2-4 s in a short cut (a cut, b-roll, a title); hold longer only when the \
+line itself holds the viewer.
 - Open on a line that stands alone, not on a reply (\"Exacto…\") or a connective that leans on something cut.
 - Show the face when someone speaks, but do not hold one talking head for long: cut to b-roll of what they \
 talk about while their voice carries on. A beat's `bed` lays the speech under muted b-roll (a J-cut or L-cut); \

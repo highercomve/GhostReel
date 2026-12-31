@@ -215,9 +215,45 @@ pub(crate) fn holds_script(text: &str) -> bool {
     matches!(script_in(text), Ok(Ok(_)))
 }
 
-/// Make an answer ready for review, the same way whichever backend delivered it.
-pub(crate) fn normalise(db: &Db, rules: &Rules<'_>, answer: Answer) -> Ready {
+/// What an answer leaves out about the whole cut — its shape and framing, its captions and looks —
+/// stays as the cut had it. A final answer is written to a small schema and says little of this, so
+/// reading an absent width as "the project's" turned a vertical cut the editor had just saved wide.
+fn keep_look(script: &mut Script, was: &Script) {
+    if script.width.is_none() && script.height.is_none() {
+        script.width = was.width;
+        script.height = was.height;
+        if script.framing.is_none() {
+            script.framing = was.framing.clone();
+        }
+    }
+    if script.captions.is_none() {
+        script.captions = was.captions.clone();
+    }
+    if script.caption_edits.is_empty() {
+        script.caption_edits = was.caption_edits.clone();
+    }
+    if script.title_style.is_none() {
+        script.title_style = was.title_style.clone();
+    }
+    if script.card_style.is_none() {
+        script.card_style = was.card_style.clone();
+    }
+    script.zooms |= was.zooms;
+}
+
+/// The cut an answer replaces: the version the editor saved this turn, else the one it revises.
+pub(crate) fn replaced(db: &Db, saved: Option<i64>, baseline: Option<&Script>) -> Option<Script> {
+    saved.and_then(|id| crate::script::load(db, id).ok()).map(|s| s.script).or_else(|| baseline.cloned())
+}
+
+/// Make an answer ready for review, the same way whichever backend delivered it. `was`: the cut it
+/// replaces, for what the answer leaves out ([`keep_look`]).
+pub(crate) fn normalise(db: &Db, rules: &Rules<'_>, answer: Answer, was: Option<&Script>) -> Ready {
     let ready = |mut script: Script, saved: Option<i64>, text: String| {
+        // A version the editor saved itself was written whole: what it left out, it left out.
+        if let Some(was) = was.filter(|_| saved.is_none()) {
+            keep_look(&mut script, was);
+        }
         script.fill_from_project(rules.project);
         match crate::sentences::resolve_script_noting(db, &mut script) {
             Ok((_, notes)) => {
@@ -446,9 +482,11 @@ pub(crate) async fn deliver<T: Transport>(
     rules: &Rules<'_>,
     transport: &mut T,
     first: Answer,
+    saved_before: Option<i64>,
 ) -> Result<Delivered, Error> {
     let mut out = Delivered::default();
-    let mut ready = normalise(db, rules, first);
+    let replaced_cut = replaced(db, saved_before, rules.baseline);
+    let mut ready = normalise(db, rules, first, replaced_cut.as_ref());
     // The last usable draft as the editor wrote it (to replay), and its finished cut.
     let mut current: Option<Script> = None;
     // The cut under review: its flags, its length as written, and the note sent about it.
@@ -488,7 +526,7 @@ pub(crate) async fn deliver<T: Transport>(
                             out.reviews += 1;
                             let replay = Replay::Script(current.as_ref().expect("a standing cut has its draft"));
                             let answer = transport.ask(&note, replay).await;
-                            ready = normalise(db, rules, answer);
+                            ready = normalise(db, rules, answer, current.as_ref().or(replaced_cut.as_ref()));
                             continue;
                         }
                         issues.extend(reviewed.issues);
@@ -546,7 +584,7 @@ pub(crate) async fn deliver<T: Transport>(
             None => Replay::Text(&unusable),
         };
         let answer = transport.ask(&note, replay).await;
-        ready = normalise(db, rules, answer);
+        ready = normalise(db, rules, answer, current.as_ref().or(replaced_cut.as_ref()));
     }
     if out.script.is_none() {
         out.error = why;
@@ -707,7 +745,7 @@ mod tests {
         let id = crate::script::save_version(&db, project_id, &stored, None).unwrap();
         let r = rules(&project, &g, &cfg);
         let mut editor = Scripted::new(Vec::new());
-        let out = deliver(&mut db, &r, &mut editor, Answer::Saved(id)).await.unwrap();
+        let out = deliver(&mut db, &r, &mut editor, Answer::Saved(id), None).await.unwrap();
         let finished = out.script.expect("a cut");
         assert_eq!(finished, crate::script::load(&db, id).unwrap().script, "{:?}", out.issues);
         assert_eq!(out.saved, Some(id));
@@ -779,7 +817,7 @@ mod tests {
         for (form, first) in forms {
             let r = rules(&project, &g, &cfg);
             let mut editor = Scripted::new(vec![Answer::Text(action_of(&clean))]);
-            let out = deliver(&mut db, &r, &mut editor, first).await.unwrap();
+            let out = deliver(&mut db, &r, &mut editor, first, None).await.unwrap();
             assert_eq!(editor.notes.len(), 1, "{form}: one note, then the clean revision reads clean");
             assert!(editor.notes[0].starts_with("REVIEW 1 of 2") && editor.notes[0].contains("off-mic"), "{form}");
             assert_eq!(out.reviews, 1, "{form}");
@@ -810,7 +848,7 @@ mod tests {
         ] {
             let r = rules(&project, &g, &cfg);
             let mut editor = Scripted::new(vec![Answer::Text(json_of(&clean))]);
-            let out = deliver(&mut db, &r, &mut editor, first).await.unwrap();
+            let out = deliver(&mut db, &r, &mut editor, first, None).await.unwrap();
             assert_eq!(editor.notes.len(), 1, "{form}");
             assert!(editor.notes[0].contains("could not be used"), "{form}: {}", editor.notes[0]);
             assert!(!editor.replays[0].is_empty() || form == "no script at all", "{form}: the answer is replayed");
@@ -820,7 +858,7 @@ mod tests {
         // Still unusable after every round: nothing to save, and the turn says why.
         let r = rules(&project, &g, &cfg);
         let mut editor = Scripted::new(vec![Answer::Text(bad_id.into()), Answer::Text(bad_id.into())]);
-        let out = deliver(&mut db, &r, &mut editor, Answer::Text(bad_id.into())).await.unwrap();
+        let out = deliver(&mut db, &r, &mut editor, Answer::Text(bad_id.into()), None).await.unwrap();
         assert_eq!(editor.notes.len(), MAX_REVIEWS);
         assert!(out.script.is_none());
         assert!(out.error.as_deref().is_some_and(|e| e.contains("s99999")), "{:?}", out.error);
@@ -841,7 +879,7 @@ mod tests {
         assert!(reviewed.note.is_some());
         // Out of rounds (the editor gives no answer): the reviewed cut is delivered as reviewed.
         let mut editor = Scripted::new(Vec::new());
-        let out = deliver(&mut db, &r, &mut editor, Answer::Script(draft.clone())).await.unwrap();
+        let out = deliver(&mut db, &r, &mut editor, Answer::Script(draft.clone()), None).await.unwrap();
         let delivered = out.script.expect("a cut");
         assert_eq!(delivered, reviewed.finished, "saved = reviewed");
         let session = super::super::create_session(&db, project_id, "s").unwrap();
@@ -864,7 +902,7 @@ mod tests {
         let clean = review(&db, &r, &clean, None).unwrap().unwrap().finished;
         let id = crate::script::save_version(&db, project_id, &clean, None).unwrap();
         let mut editor = Scripted::new(Vec::new());
-        let out = deliver(&mut db, &r, &mut editor, Answer::Saved(id)).await.unwrap();
+        let out = deliver(&mut db, &r, &mut editor, Answer::Saved(id), None).await.unwrap();
         assert!(editor.notes.is_empty());
         assert_eq!(out.saved, Some(id));
         let session = super::super::create_session(&db, project_id, "s").unwrap();
@@ -882,7 +920,7 @@ mod tests {
         let mut r = rules(&project, &g, &cfg);
         r.read = |_, _, _, _, _| Err(Error::Invalid("database is locked".into()));
         let mut editor = Scripted::new(Vec::new());
-        let out = deliver(&mut db, &r, &mut editor, Answer::Script(cut(1.0, 14.0))).await.unwrap();
+        let out = deliver(&mut db, &r, &mut editor, Answer::Script(cut(1.0, 14.0)), None).await.unwrap();
         assert!(editor.notes.is_empty(), "nothing to send");
         assert!(out.script.is_some(), "the cut stands");
     }
@@ -903,7 +941,7 @@ mod tests {
         ] {
             let r = rules(&project, &g, &cfg);
             let mut editor = Scripted::new(vec![revision]);
-            let out = deliver(&mut db, &r, &mut editor, Answer::Script(bad.clone())).await.unwrap();
+            let out = deliver(&mut db, &r, &mut editor, Answer::Script(bad.clone()), None).await.unwrap();
             assert_eq!(editor.notes.len(), 1);
             let (a, b) = the_clip(out.script.as_ref().unwrap());
             assert!(a < 2.0 && b > 13.0, "the reviewed cut stands: {a}-{b}");
@@ -911,7 +949,7 @@ mod tests {
         }
         let r = rules(&project, &g, &cfg);
         let mut editor = Scripted::new(vec![Answer::Script(bad.clone()), Answer::Script(cut(1.0, 13.9))]);
-        let out = deliver(&mut db, &r, &mut editor, Answer::Script(bad.clone())).await.unwrap();
+        let out = deliver(&mut db, &r, &mut editor, Answer::Script(bad.clone()), None).await.unwrap();
         assert_eq!(editor.notes.len(), MAX_REVIEWS, "bounded");
         assert!(editor.notes[1].starts_with("REVIEW 2 of 2"), "{}", editor.notes[1]);
         assert_eq!(out.reviews, MAX_REVIEWS);
@@ -933,7 +971,7 @@ mod tests {
         let id = crate::script::save_version(&db, project_id, &saved, None).unwrap();
         let r = rules(&project, &g, &cfg);
         let mut editor = Scripted::new(vec![Answer::Script(cut(0.5, 14.0))]);
-        let out = deliver(&mut db, &r, &mut editor, Answer::Saved(id)).await.unwrap();
+        let out = deliver(&mut db, &r, &mut editor, Answer::Saved(id), None).await.unwrap();
         assert_eq!(editor.notes.len(), 2, "{:?}", editor.notes);
         assert!(editor.notes[1].starts_with("REVIEW 2 of 2: your revision was not used"), "{}", editor.notes[1]);
         assert!(editor.notes[1].contains("off-mic"), "the flags are repeated: {}", editor.notes[1]);
@@ -943,7 +981,7 @@ mod tests {
         assert_eq!(out.script.as_ref(), Some(&as_saved), "not the pasted draft");
         // A revision that fixes the flag is still taken.
         let mut editor = Scripted::new(vec![Answer::Script(cut(1.0, 6.0))]);
-        let out = deliver(&mut db, &r, &mut editor, Answer::Saved(id)).await.unwrap();
+        let out = deliver(&mut db, &r, &mut editor, Answer::Saved(id), None).await.unwrap();
         assert_eq!(editor.notes.len(), 1);
         assert_eq!(out.saved, None);
         assert!(the_clip(out.script.as_ref().unwrap()).1 <= 7.0);
@@ -983,7 +1021,7 @@ mod tests {
         let r = rules(&project, &g, &cfg);
         let mut editor = Scripted::new(Vec::new());
         let first = Answer::Text(r#"{"action":"reply","text":"Which interview?"}"#.into());
-        let out = deliver(&mut db, &r, &mut editor, first).await.unwrap();
+        let out = deliver(&mut db, &r, &mut editor, first, None).await.unwrap();
         assert_eq!(out.reply.as_deref(), Some("Which interview?"));
         assert!(out.script.is_none() && editor.notes.is_empty());
     }
@@ -1006,10 +1044,43 @@ mod tests {
             read_back(db, pid, s, cfg, round)
         };
         let mut editor = Scripted::new(Vec::new());
-        let out = deliver(&mut db, &r, &mut editor, Answer::Text(json_of(&cut(1.0, 6.0)))).await.unwrap();
+        let out = deliver(&mut db, &r, &mut editor, Answer::Text(json_of(&cut(1.0, 6.0))), None).await.unwrap();
         let s = out.script.unwrap();
         let (w, h) = crate::clips::ClipFormat::parse("9:16").unwrap().size().unwrap();
         assert_eq!((s.target_duration_s, s.width, s.height), (Some(5.0), Some(w), Some(h)));
         assert_eq!(SEEN.lock().unwrap().as_slice(), &[(Some(5.0), Some(w))], "the read saw the saved shape");
+    }
+
+    /// The podcast cut of 2026-12-31: asked for 9:16, saved twice as 1080x1920 by the editor, whose
+    /// final answer then said nothing about the shape and was saved as the project's 16:9.
+    #[tokio::test]
+    async fn an_answer_that_leaves_out_the_shape_keeps_the_saved_cuts_shape_and_looks() {
+        let (mut db, project_id) = project_with_interview();
+        let project = db.project(project_id).unwrap();
+        let cfg = crate::config::ScriptConfig::default();
+        let g = super::super::Grounding::default();
+        let r = rules(&project, &g, &cfg);
+        let mut vertical = cut(1.0, 6.0);
+        vertical.width = Some(1080);
+        vertical.height = Some(1920);
+        vertical.framing =
+            Some(crate::framing::Framing { layout: crate::framing::Layout::Stacked, ..Default::default() });
+        vertical.captions = Some(crate::script::CaptionStyle { words: true, ..Default::default() });
+        vertical.zooms = true;
+        let id = crate::script::save_version(&db, project_id, &vertical, None).unwrap();
+        for first in [Answer::Text(action_of(&cut(1.0, 6.0))), Answer::Script(cut(1.0, 6.0))] {
+            let mut editor = Scripted::new(Vec::new());
+            let s = deliver(&mut db, &r, &mut editor, first, Some(id)).await.unwrap().script.unwrap();
+            assert_eq!((s.width, s.height), (Some(1080), Some(1920)));
+            assert_eq!(s.framing.map(|f| f.layout), Some(crate::framing::Layout::Stacked));
+            assert!(s.zooms && s.captions.is_some_and(|c| c.words), "the looks someone turned on stay on");
+        }
+        // An answer that does say its shape is taken at its word.
+        let mut wide = cut(1.0, 6.0);
+        wide.width = Some(1920);
+        wide.height = Some(1080);
+        let mut editor = Scripted::new(Vec::new());
+        let s = deliver(&mut db, &r, &mut editor, Answer::Script(wide), Some(id)).await.unwrap().script.unwrap();
+        assert_eq!((s.width, s.height), (Some(1920), Some(1080)));
     }
 }

@@ -820,6 +820,8 @@ export interface ScriptClip {
   exact?: boolean;
   /** The clip's own sound louder or softer in dB (−24…+24; absent = as recorded). */
   gain_db?: number;
+  /** How far the clip is zoomed in, 1–1.5; absent = what the cut's `zooms` does, 1 = never. */
+  zoom?: number;
 }
 
 /** How a stretch is framed: follow the speaker, speaker over listener, a still crop, screen over
@@ -982,6 +984,9 @@ export interface CaptionStyle {
   y?: number;
   max_chars?: number;
   max_lines?: number;
+  /** One to three words at a time, the one being said in `highlight`. */
+  words?: boolean;
+  highlight?: string;
 }
 
 /** A hand edit of one caption cue, tied to the source footage it was heard in. */
@@ -1013,6 +1018,8 @@ export interface Script {
   agents?: AgentSelection | null;
   /** The look of this cut's section cards. */
   card_style?: CardStyle | null;
+  /** Small zooms on whoever talks, at sentence starts. */
+  zooms?: boolean;
 }
 
 export interface Cue {
@@ -1029,6 +1036,8 @@ export interface Cue {
   max_s?: number;
   edited?: boolean;
   hidden?: boolean;
+  /** Word-by-word captions: when each word starts, on the cut's clock. */
+  words?: number[];
 }
 
 /** A text style with every value decided by the backend. */
@@ -1063,6 +1072,8 @@ export interface Overlay {
   v_anchor: VAnchor;
   style: ResolvedStyle;
   cue?: Cue;
+  /** Word-by-word captions: the colour of the word being said. */
+  highlight?: string;
   /** Cards: the full-frame colour (`#rrggbb`) behind the text. */
   background?: string;
 }

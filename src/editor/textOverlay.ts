@@ -135,6 +135,26 @@ export function patchCaptions(script: Script, patch: Partial<CaptionStyle>): Scr
   return { ...script, captions };
 }
 
+/** Word-by-word captions on or off. Off leaves a cut whose captions were only ever switched on for
+ * this as it was before: without a caption style of its own. */
+export function setWordCaptions(script: Script, on: boolean): Script {
+  if (on) return patchCaptions(script, { words: true });
+  const next = patchCaptions(script, { words: undefined, highlight: undefined });
+  const { position, size, ...rest } = next.captions ?? {};
+  const plain = Object.keys(rest).length === 0 && position === DEFAULT_CAPTIONS.position && size === DEFAULT_CAPTIONS.size;
+  return plain && script.captions?.words ? { ...next, captions: undefined } : next;
+}
+
+/** The word of a word-by-word caption being said at `t`: its place among the caption's words. */
+export function wordAt(o: Overlay, t: number): number {
+  if (!o.highlight || !o.cue?.words?.length) return -1;
+  let at = 0;
+  o.cue.words.forEach((s, i) => {
+    if (i > 0 && s <= t) at = i;
+  });
+  return at;
+}
+
 export function patchCaptionStyle(script: Script, patch: Partial<TextStyle>): Script {
   const style = cleanStyle({ ...(script.captions?.style ?? {}), ...patch });
   return patchCaptions(script, { style: Object.keys(style).length ? style : undefined });

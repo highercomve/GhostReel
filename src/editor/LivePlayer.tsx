@@ -300,7 +300,8 @@ export default function LivePlayer({
   useEffect(() => onEvent<number>("task-finished", () => setFramingTick((t) => t + 1)), []);
   useEffect(() => {
     let cancelled = false;
-    const framed = !!script.framing || script.beats.some((b) => b.clips.some((c) => c.framing));
+    const framed =
+      !!script.framing || !!script.zooms || script.beats.some((b) => b.clips.some((c) => c.framing || (c.zoom ?? 1) > 1));
     if (!framed) {
       setFramings([]);
       return;
@@ -1155,6 +1156,7 @@ export default function LivePlayer({
           {!empty && (
             <TextOverlays
               items={[...visibleCaptions, ...visibleTitles, ...visibleCards]}
+              time={displayTime}
               frameH={frameH}
               frameRef={frameRef}
               editable={!!onOverlayMove}

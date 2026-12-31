@@ -230,7 +230,8 @@ static SAVE_SCRIPT: ToolSpec = ToolSpec {
            a framing with preview_crop first. Burnt-in text: a beat's title_layout sets when its on_screen_text shows \
            (start_s/end_s, seconds after the beat starts) and where (x,y 0..1 of the output frame; y is the text's \
            middle), title_style styles every title; captions:{x,y (y = bottom of the text), style, max_chars, \
-           max_lines} places and styles speech captions; caption_edits fix single cues, named by video_id + \
+           max_lines} places and styles speech captions. If asked: captions.words (word by word), zooms (steps in on \
+           speakers; clip zoom 1-1.5 wins). caption_edits fix single cues, named by video_id + \
            src_start_s/src_end_s (the cue's source range) with text, start_s/end_s (source seconds) or hidden. A \
            style is {font, size (line height / frame height), bold, uppercase, color, outline_color, outline, shadow \
            (fractions of the font size), box, box_color, box_opacity, align: left|center|right, max_width (0..1 of \
@@ -261,8 +262,8 @@ static SAVE_SCRIPT: ToolSpec = ToolSpec {
             "{title, target_duration_s?, width?, height?, framing?:{layout: \"follow_speaker\"|\"stacked\"|\"fixed\", \
              person_id?, box?:{x,y,w,h} (0..1 of the source)}, beats:[{id, purpose, narration?, on_screen_text?, \
              title_layout?:{start_s?, end_s?, x?, y?, style?}, card?:{text, duration_s?, background?, style?}, notes?, bed?:{video_id, from?, to?, in_s?, out_s?, why?}, \
-             clips:[{video_id, from?, to?, in_s?, out_s?, audio?: \"source\"|\"mute\", why?, framing?}]}], title_style?, \
-             captions?:{position?, size?, x?, y?, style?, max_chars?, max_lines?}, \
+             clips:[{video_id, from?, to?, in_s?, out_s?, audio?: \"source\"|\"mute\", why?, framing?, zoom?}]}], title_style?, zooms?, \
+             captions?:{position?, size?, x?, y?, style?, max_chars?, max_lines?, words?, highlight?}, \
              card_style?, \
              caption_edits?:[{video_id, src_start_s, src_end_s, text?, start_s?, end_s?, hidden?}], \
              agents?:{orchestrator?, workers?, max_parallel?}}",
@@ -616,11 +617,12 @@ static REVIEW_RENDER: ToolSpec = ToolSpec {
     name: "review_render",
     effect: Effect::Read,
     summary: "Watch and listen to a render the way a viewer gets it: the words heard in its audio (transcribed \
-              again from the file), the silence at every cut, and a contact sheet of its frames.",
+              again from the file), the silence at every cut, stray frames, and a contact sheet.",
     when: "After preview_script or export_script, before you call the cut done: read_cut reads the index, this reads \
            the file. Proofread the heard words as a viewer who never saw the source.",
     returns: "Text: the silence at the head and tail of the file, each cut with the silence before/after it in \
-              seconds (0 = inside sound), then every heard line \
+              seconds (0 = inside sound), flashes ≤5 frames, \
+              then every heard line \
               as '[0:12.4 clip 3] words', marked when no voice was measured under it (the transcriber inventing a \
               word in a pause, not a leak); two images: a frame every 2 s, timestamped, and the frames around every cut \
               (where a dissolve or a flash of another picture shows) with the first and last frame. Measurements, \

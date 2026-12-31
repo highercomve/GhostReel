@@ -1823,18 +1823,38 @@ pub struct ClipFraming {
 /// The framing of every framed clip in a script (clips without framing, or the same shape as
 /// their footage, are left out). Needs the script's width and height.
 pub fn plans_for_script(db: &Db, ffmpeg: Option<&Path>, script: &Script) -> Result<Vec<ClipFraming>, Error> {
+    plans(db, ffmpeg, script, &[])
+}
+
+/// [`plans_for_script`] with the cut's zooms, as a render plays it: what the live viewer shows.
+pub fn plans_as_played(db: &Db, ffmpeg: Option<&Path>, script: &Script) -> Result<Vec<ClipFraming>, Error> {
+    plans(db, ffmpeg, script, &crate::zoom::steps_for_script(db, script)?)
+}
+
+fn plans(
+    db: &Db,
+    ffmpeg: Option<&Path>,
+    script: &Script,
+    zooms: &[Vec<crate::zoom::Step>],
+) -> Result<Vec<ClipFraming>, Error> {
     let (Some(out_w), Some(out_h)) = (script.width, script.height) else { return Ok(Vec::new()) };
     let mut out = Vec::new();
+    let mut n = 0;
     for (bi, beat) in script.beats.iter().enumerate() {
         for (ci, clip) in beat.clips.iter().enumerate() {
-            let Some(fr) = effective(script, clip) else { continue };
+            let steps = zooms.get(n).map_or(&[][..], Vec::as_slice);
+            n += 1;
+            let fr = effective(script, clip);
+            if fr.is_none() && steps.is_empty() {
+                continue;
+            }
             let path: Option<String> = db
                 .conn
                 .query_row("SELECT MIN(path) FROM video_files WHERE video_id = ?1", [clip.video_id], |r| r.get(0))
                 .optional()?
                 .flatten();
             let path = path.map(PathBuf::from);
-            if let Some(plan) = plan_clip(
+            if let Some(plan) = crate::zoom::plan_clip(
                 db,
                 ffmpeg,
                 path.as_deref(),
@@ -1842,6 +1862,7 @@ pub fn plans_for_script(db: &Db, ffmpeg: Option<&Path>, script: &Script) -> Resu
                 clip.in_s,
                 clip.out_s,
                 fr,
+                steps,
                 out_w as f64,
                 out_h as f64,
             )? {

@@ -1049,6 +1049,7 @@ mod tests {
 
     fn speech(in_s: f64, out_s: f64) -> ScriptClip {
         ScriptClip {
+            zoom: None,
             exact: false,
             gain_db: None,
             sentences: None,
@@ -1064,6 +1065,7 @@ mod tests {
 
     fn hold(in_s: f64) -> ScriptClip {
         ScriptClip {
+            zoom: None,
             exact: false,
             gain_db: None,
             sentences: None,
@@ -1329,6 +1331,7 @@ mod tests {
 
     fn make_script(clips: Vec<ScriptClip>) -> Script {
         Script {
+            zooms: false,
             framing: None,
             captions: None,
             title_style: None,
@@ -1370,6 +1373,7 @@ mod tests {
 
         // 1. Clip starts mid-sentence (15.0 s), ends outside (25.0 s) -> Warning
         let script_mid = make_script(vec![ScriptClip {
+            zoom: None,
             exact: false,
             gain_db: None,
             sentences: None,
@@ -1393,6 +1397,7 @@ mod tests {
 
         // 2. Clip starts within 0.1 s of sentence start (10.1 s) and ends on edge (20.0 s) -> OK
         let script_edge = make_script(vec![ScriptClip {
+            zoom: None,
             exact: false,
             gain_db: None,
             sentences: None,
@@ -1420,6 +1425,7 @@ mod tests {
         let script = make_script(vec![
             // Too short: 1.0 s < 2.0 s
             ScriptClip {
+                zoom: None,
                 exact: false,
                 gain_db: None,
                 sentences: None,
@@ -1433,6 +1439,7 @@ mod tests {
             },
             // Just right: 3.0 s
             ScriptClip {
+                zoom: None,
                 exact: false,
                 gain_db: None,
                 sentences: None,
@@ -1446,6 +1453,7 @@ mod tests {
             },
             // Too long: 6.0 s > 5.0 s
             ScriptClip {
+                zoom: None,
                 exact: false,
                 gain_db: None,
                 sentences: None,
@@ -1481,6 +1489,7 @@ mod tests {
 
         let script_overlap = make_script(vec![
             ScriptClip {
+                zoom: None,
                 exact: false,
                 gain_db: None,
                 sentences: None,
@@ -1493,6 +1502,7 @@ mod tests {
                 tracks: None,
             },
             ScriptClip {
+                zoom: None,
                 exact: false,
                 gain_db: None,
                 sentences: None,
@@ -1522,6 +1532,7 @@ mod tests {
         // Touching / tiny overlap <= 0.1 s: no error
         let script_touch = make_script(vec![
             ScriptClip {
+                zoom: None,
                 exact: false,
                 gain_db: None,
                 sentences: None,
@@ -1534,6 +1545,7 @@ mod tests {
                 tracks: None,
             },
             ScriptClip {
+                zoom: None,
                 exact: false,
                 gain_db: None,
                 sentences: None,
@@ -1567,6 +1579,7 @@ mod tests {
         let opts = CheckOptions::default();
         let clip = |out_s| {
             make_script(vec![ScriptClip {
+                zoom: None,
                 exact: false,
                 gain_db: None,
                 sentences: None,
@@ -1658,6 +1671,7 @@ mod tests {
         let opts = CheckOptions::default();
 
         let script = make_script(vec![ScriptClip {
+            zoom: None,
             exact: false,
             gain_db: None,
             sentences: None,
@@ -1692,6 +1706,7 @@ mod tests {
 
         // 1. Cut lands 0.1 s after sentence end (20.1 s) -> Info issue
         let script_breath = make_script(vec![ScriptClip {
+            zoom: None,
             exact: false,
             gain_db: None,
             sentences: None,
@@ -1713,6 +1728,7 @@ mod tests {
 
         // 2. Cut held 1.0 s after sentence end (21.0 s) -> No Info issue
         let script_held = make_script(vec![ScriptClip {
+            zoom: None,
             exact: false,
             gain_db: None,
             sentences: None,

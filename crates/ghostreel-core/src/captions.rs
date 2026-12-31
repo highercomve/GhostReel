@@ -36,7 +36,19 @@ pub struct Cue {
     /// A hand edit hides it (kept in the list so it can be shown again).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub hidden: bool,
+    /// When each word of `text` starts being spoken, on the cut's clock: one per word, for
+    /// captions that light up the word being said. Empty for ordinary captions.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub words: Vec<f64>,
 }
+
+/// Most words of a word-by-word cue, and the longest line one is given.
+const WORDS_PER_CUE: usize = 3;
+const WORDS_MAX_CHARS: usize = 18;
+/// A silence this long between two words ends a word-by-word cue (s), and how long the last word
+/// stays up after it was said.
+const WORDS_GAP_S: f64 = 0.45;
+const WORDS_LINGER_S: f64 = 0.35;
 
 /// How long caption lines may be and how many a cue may hold.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -55,6 +67,7 @@ impl CueShape {
     pub fn for_script(script: &Script) -> Self {
         let d = Self::default();
         let c = script.captions.as_ref();
+        let d = if c.is_some_and(|c| c.words) { Self { max_chars: WORDS_MAX_CHARS, max_lines: 1 } } else { d };
         Self {
             max_chars: c.and_then(|c| c.max_chars).unwrap_or(d.max_chars).clamp(8, 120),
             max_lines: c.and_then(|c| c.max_lines).unwrap_or(d.max_lines).clamp(1, 6),
@@ -298,6 +311,71 @@ fn words_in_range(text: &str, seg_start: f64, seg_end: f64, from: f64, to: f64) 
     out.join(" ")
 }
 
+/// A sentence's words with their times: the engine's when it timed them, else shared out over the
+/// sentence by their length.
+fn timed_words(text: &str, start: f64, end: f64, words_json: Option<&str>) -> Vec<(f64, f64, String)> {
+    let words: Vec<&str> = text.split_whitespace().collect();
+    let timed: Vec<(f64, f64)> = words_json.and_then(|j| serde_json::from_str(j).ok()).unwrap_or_default();
+    if timed.len() == words.len() {
+        return words.iter().zip(timed).map(|(w, (a, b))| (a, b, w.to_string())).collect();
+    }
+    let starts = spread_words(text, start, end);
+    let ends = starts.iter().skip(1).copied().chain([end]);
+    words.iter().zip(starts.iter().zip(ends)).map(|(w, (a, b))| (*a, b, w.to_string())).collect()
+}
+
+/// When each word of `text` starts if it is said evenly over `start..end`.
+fn spread_words(text: &str, start: f64, end: f64) -> Vec<f64> {
+    let lens: Vec<f64> = text.split_whitespace().map(|w| w.chars().count() as f64 + 1.0).collect();
+    let total: f64 = lens.iter().sum::<f64>().max(1.0);
+    let mut at = start;
+    lens.iter()
+        .map(|l| {
+            let s = at;
+            at += (end - start) * l / total;
+            s
+        })
+        .collect()
+}
+
+/// Word-by-word cues for the words of one sentence said inside `from..to` (source seconds): a few
+/// words each, broken at pauses and after a comma or the end of a clause.
+fn word_cues(words: &[(f64, f64, String)], from: f64, to: f64, offset: f64, shape: CueShape) -> Vec<Cue> {
+    let mut cues: Vec<Cue> = Vec::new();
+    let mut last_end = f64::MIN;
+    let mut closed = true;
+    let said = words.iter().filter(|(a, b, _)| (a + b) / 2.0 >= from && (a + b) / 2.0 < to);
+    for (a, b, word) in said {
+        let (a, b) = (a.max(from), b.min(to));
+        let fits = cues.last().is_some_and(|c| {
+            c.words.len() < WORDS_PER_CUE && c.text.chars().count() + 1 + word.chars().count() <= shape.max_chars
+        });
+        match cues.last_mut() {
+            Some(cue) if fits && !closed && a - last_end < WORDS_GAP_S => {
+                cue.text.push(' ');
+                cue.text.push_str(word);
+                cue.words.push(a + offset);
+                cue.end_s = b + offset;
+            }
+            _ => cues.push(Cue {
+                start_s: a + offset,
+                end_s: b + offset,
+                text: word.clone(),
+                words: vec![a + offset],
+                ..Cue::default()
+            }),
+        }
+        last_end = b;
+        closed = word.ends_with([',', '.', '?', '!', ';', ':', '…']);
+    }
+    // Each cue stays up until the next one, or a moment past its last word.
+    for i in 0..cues.len() {
+        let next = cues.get(i + 1).map_or(to + offset, |c| c.start_s);
+        cues[i].end_s = next.min(cues[i].end_s + WORDS_LINGER_S).max(cues[i].start_s);
+    }
+    cues
+}
+
 /// Speech caption cues for a cut, with its hand edits applied; hidden cues left out.
 pub fn cues_for_script(db: &Db, script: &Script) -> Result<Vec<Cue>, Error> {
     let mut cues = all_cues_for_script(db, script)?;
@@ -311,6 +389,7 @@ pub fn all_cues_for_script(db: &Db, script: &Script) -> Result<Vec<Cue>, Error> 
     let segments = preview::plan_segments(script, &media)?;
     let bed_spans = preview::plan_bed_spans(script, &segments, &media);
     let shape = CueShape::for_script(script);
+    let by_word = script.captions.as_ref().is_some_and(|c| c.words);
 
     // Where speech is heard: sounding picture clips and beds, each a source range on the clock.
     let mut sources: Vec<(i64, f64, f64, f64)> = segments
@@ -328,7 +407,7 @@ pub fn all_cues_for_script(db: &Db, script: &Script) -> Result<Vec<Cue>, Error> 
         crate::sentence_split::ensure(db, *video_id)?;
     }
     let mut st = db.conn.prepare(
-        "SELECT start_s, end_s, text FROM transcript_sentences
+        "SELECT start_s, end_s, text, words_json FROM transcript_sentences
          WHERE video_id = ?1 AND start_s < ?2 AND end_s > ?3
          ORDER BY start_s ASC",
     )?;
@@ -336,17 +415,23 @@ pub fn all_cues_for_script(db: &Db, script: &Script) -> Result<Vec<Cue>, Error> 
         let offset = timeline_start_s - in_s;
         let (min_s, max_s) = (timeline_start_s, timeline_start_s + (out_s - in_s).max(0.0));
         let rows = st.query_map(rusqlite::params![video_id, out_s, in_s], |r| {
-            Ok((r.get::<_, f64>(0)?, r.get::<_, f64>(1)?, r.get::<_, String>(2)?))
+            Ok((r.get::<_, f64>(0)?, r.get::<_, f64>(1)?, r.get::<_, String>(2)?, r.get::<_, Option<String>>(3)?))
         })?;
         for r in rows {
-            let (t_start, t_end, raw_text) = r?;
+            let (t_start, t_end, raw_text, words_json) = r?;
             let clipped_start = t_start.max(in_s);
             let clipped_end = t_end.min(out_s);
             if clipped_end <= clipped_start {
                 continue;
             }
-            let spoken = words_in_range(&raw_text, t_start, t_end, clipped_start, clipped_end);
-            for mut cue in split_piece_into_cues(&spoken, clipped_start + offset, clipped_end + offset, shape) {
+            let cues = if by_word {
+                let words = timed_words(&raw_text, t_start, t_end, words_json.as_deref());
+                word_cues(&words, clipped_start, clipped_end, offset, shape)
+            } else {
+                let spoken = words_in_range(&raw_text, t_start, t_end, clipped_start, clipped_end);
+                split_piece_into_cues(&spoken, clipped_start + offset, clipped_end + offset, shape)
+            };
+            for mut cue in cues {
                 cue.video_id = Some(video_id);
                 cue.src_start_s = Some(cue.start_s - offset);
                 cue.src_end_s = Some(cue.end_s - offset);
@@ -426,6 +511,16 @@ pub fn apply_edits(cues: &mut Vec<Cue>, edits: &[crate::script::CueEdit]) {
         if cue.end_s < cue.start_s + 0.1 {
             cue.end_s = (cue.start_s + 0.1).min(hi.max(cue.start_s + 0.1));
         }
+        // The words of a corrected or moved cue: at their own times while they are still the same
+        // words in the same place, else shared out over its span.
+        if !cue.words.is_empty() {
+            let kept = cue.text.split_whitespace().count() == cue.words.len()
+                && edit.start_s.is_none()
+                && edit.end_s.is_none();
+            if !kept {
+                cue.words = spread_words(&cue.text, cue.start_s, cue.end_s);
+            }
+        }
         cue.edited = edit.text.is_some() || edit.start_s.is_some() || edit.end_s.is_some();
         cue.hidden = edit.hidden;
     }
@@ -465,6 +560,7 @@ mod tests {
 
     fn make_script(clips: Vec<ScriptClip>, bed: Option<AudioBed>) -> Script {
         Script {
+            zooms: false,
             framing: None,
             captions: None,
             title_style: None,
@@ -490,6 +586,70 @@ mod tests {
         }
     }
 
+    fn word_db() -> Db {
+        let db = Db::open_in_memory().unwrap();
+        db.conn
+            .execute_batch(
+                r#"INSERT INTO videos(id, content_hash, size, duration_s, fps, has_audio) VALUES (1, 'h', 100, 30.0, 25.0, 1);
+                INSERT INTO transcript_sentences(video_id, start_s, end_s, text, words_json) VALUES
+                (1, 5.0, 8.0, 'So we moved here, and never left',
+                 '[[5.0,5.2],[5.2,5.4],[5.4,5.9],[5.9,6.2],[7.0,7.2],[7.2,7.5],[7.5,8.0]]');"#,
+            )
+            .unwrap();
+        db
+    }
+
+    fn word_script() -> Script {
+        let clip = ScriptClip {
+            exact: false,
+            gain_db: None,
+            zoom: None,
+            sentences: None,
+            framing: None,
+            video_id: 1,
+            in_s: 5.0,
+            out_s: 9.0,
+            audio: Audio::Source,
+            why: None,
+            tracks: None,
+        };
+        let mut s = make_script(vec![clip], None);
+        s.captions = Some(crate::script::CaptionStyle { words: true, ..Default::default() });
+        s
+    }
+
+    #[test]
+    fn word_captions_carry_the_time_each_word_is_said() {
+        let cues = cues_for_script(&word_db(), &word_script()).unwrap();
+        let got: Vec<(&str, usize)> = cues.iter().map(|c| (c.text.as_str(), c.words.len())).collect();
+        assert_eq!(got, vec![("So we moved", 3), ("here,", 1), ("and never left", 3)]);
+        // Clip second 5.0 is the start of the cut.
+        assert!((cues[0].words[2] - 0.4).abs() < 1e-6 && (cues[2].start_s - 2.0).abs() < 1e-6);
+        assert!((cues[0].end_s - cues[1].start_s).abs() < 1e-6, "no blank between words said together");
+        assert!(cues[1].end_s < 1.6, "a caption does not hang over a pause: {}", cues[1].end_s);
+        let mut off = word_script();
+        off.captions = Some(Default::default());
+        let cues = cues_for_script(&word_db(), &off).unwrap();
+        assert!(cues.len() == 1 && cues[0].words.is_empty(), "ordinary captions are as they were: {cues:?}");
+    }
+
+    #[test]
+    fn a_corrected_word_caption_keeps_one_time_per_word() {
+        let mut s = word_script();
+        let edit = |text: &str| crate::script::CueEdit {
+            video_id: 1,
+            src_start_s: 5.0,
+            src_end_s: 5.9,
+            text: Some(text.into()),
+            ..Default::default()
+        };
+        s.caption_edits = vec![edit("So we moves")];
+        let cue = cues_for_script(&word_db(), &s).unwrap().remove(0);
+        assert!(cue.edited && (cue.words[2] - 0.4).abs() < 1e-6, "same number of words: same times");
+        s.caption_edits = vec![edit("We moved")];
+        assert_eq!(cues_for_script(&word_db(), &s).unwrap()[0].words.len(), 2);
+    }
+
     #[test]
     fn test_mapping_offsets() {
         let db = Db::open_in_memory().unwrap();
@@ -513,6 +673,7 @@ mod tests {
         // Clip from 6.0 to 9.0 in source video, starting at timeline 0.0
         let script = make_script(
             vec![ScriptClip {
+                zoom: None,
                 exact: false,
                 gain_db: None,
                 sentences: None,
@@ -559,6 +720,7 @@ mod tests {
 
         let script = make_script(
             vec![ScriptClip {
+                zoom: None,
                 exact: false,
                 gain_db: None,
                 sentences: None,
@@ -621,6 +783,7 @@ mod tests {
 
         let script = make_script(
             vec![ScriptClip {
+                zoom: None,
                 exact: false,
                 gain_db: None,
                 sentences: None,
@@ -661,6 +824,7 @@ mod tests {
 
         let script = make_script(
             vec![ScriptClip {
+                zoom: None,
                 exact: false,
                 gain_db: None,
                 sentences: None,
@@ -742,6 +906,7 @@ Another cue\n\
 
     fn clip(video_id: i64, in_s: f64, out_s: f64) -> ScriptClip {
         ScriptClip {
+            zoom: None,
             exact: false,
             gain_db: None,
             sentences: None,

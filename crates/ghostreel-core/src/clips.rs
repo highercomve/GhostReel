@@ -1653,6 +1653,7 @@ pub fn clip_script(pick: &Pick, index: usize, total: usize, opts: &ClipOptions) 
     // Vertical and square clips crop on the faces instead of padding the original frame.
     let framing = opts.format.size().map(|_| crate::framing::Framing { layout: opts.layout, ..Default::default() });
     Script {
+        zooms: false,
         title: format!("Clip {}/{} · {}", index + 1, total, shorten(&name, 70)),
         target_duration_s: Some(round2(pick.duration_s())),
         fps: None,
@@ -1665,6 +1666,7 @@ pub fn clip_script(pick: &Pick, index: usize, total: usize, opts: &ClipOptions) 
             on_screen_text: Some(hook),
             title_layout: None,
             clips: vec![ScriptClip {
+                zoom: None,
                 exact: false,
                 gain_db: None,
                 sentences: pick

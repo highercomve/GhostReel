@@ -692,6 +692,7 @@ pub fn build_timeline_from(
     let mut timeline = build_timeline_pure(script, project_fps, project.width, project.height, media)?;
     let width = script.width.unwrap_or(project.width) as f64;
     let height = script.height.unwrap_or(project.height) as f64;
+    let zooms = crate::zoom::steps_for_script(db, script)?;
     for track in timeline["tracks"]["children"].as_array_mut().unwrap() {
         let picture = track["kind"] == "Video";
         for child in track["children"].as_array_mut().unwrap() {
@@ -711,20 +712,23 @@ pub fn build_timeline_from(
                 let duration_s = child["source_range"]["duration"]["value"].as_f64().unwrap() / media[&id].fps.as_f64();
                 let default_framing =
                     crate::framing::Framing { layout: crate::framing::Layout::Fit, ..Default::default() };
-                if let Some(clip) = script
+                if let Some((n, _, clip)) = script
                     .beats
                     .iter()
-                    .find(|b| b.id == beat_id)
-                    .and_then(|b| b.clips.iter().find(|c| c.video_id == id && (c.in_s - start_s).abs() < 0.1))
+                    .flat_map(|b| b.clips.iter().map(move |c| (b, c)))
+                    .enumerate()
+                    .map(|(n, (b, c))| (n, b, c))
+                    .find(|(_, b, c)| b.id == beat_id && c.video_id == id && (c.in_s - start_s).abs() < 0.1)
                     && let fr = crate::framing::effective(script, clip).unwrap_or(&default_framing)
-                    && let Some(plan) = crate::framing::plan_clip(
+                    && let Some(plan) = crate::zoom::plan_clip(
                         db,
                         None,
                         None,
                         source_id,
                         offset_s + start_s,
                         offset_s + start_s + duration_s,
-                        fr,
+                        Some(fr),
+                        zooms.get(n).map_or(&[][..], Vec::as_slice),
                         width,
                         height,
                     )?
@@ -823,6 +827,7 @@ mod tests {
         use crate::script::{Audio, AudioBed, Beat, ScriptClip};
 
         let script = Script {
+            zooms: false,
             title: "Gain Timeline".into(),
             target_duration_s: None,
             fps: Some(Fps::new(25, 1)),
@@ -846,6 +851,7 @@ mod tests {
                     bed: None,
                     clips: vec![
                         ScriptClip {
+                            zoom: None,
                             video_id: 1,
                             in_s: 0.0,
                             out_s: 2.0,
@@ -858,6 +864,7 @@ mod tests {
                             gain_db: Some(6.0),
                         },
                         ScriptClip {
+                            zoom: None,
                             video_id: 1,
                             in_s: 2.0,
                             out_s: 4.0,
@@ -870,6 +877,7 @@ mod tests {
                             gain_db: Some(9.0),
                         },
                         ScriptClip {
+                            zoom: None,
                             video_id: 1,
                             in_s: 4.0,
                             out_s: 6.0,
@@ -902,6 +910,7 @@ mod tests {
                         sentences: None,
                     }),
                     clips: vec![ScriptClip {
+                        zoom: None,
                         video_id: 1,
                         in_s: 6.0,
                         out_s: 8.0,

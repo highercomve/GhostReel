@@ -1450,6 +1450,7 @@ mod tests {
 
     fn clip(in_s: f64, out_s: f64) -> ScriptClip {
         ScriptClip {
+            zoom: None,
             exact: false,
             gain_db: None,
             sentences: None,
@@ -1465,6 +1466,7 @@ mod tests {
 
     fn script(clips: Vec<ScriptClip>) -> Script {
         Script {
+            zooms: false,
             title: "t".into(),
             target_duration_s: None,
             fps: Some(Fps::new(30, 1)),
@@ -1825,6 +1827,7 @@ mod tests {
     fn the_closing_hold_follows_the_cut_and_is_never_sound() {
         let (db, _) = db_with_handover();
         let hold = |audio| ScriptClip {
+            zoom: None,
             exact: false,
             gain_db: None,
             sentences: None,

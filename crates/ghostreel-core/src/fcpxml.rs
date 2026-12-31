@@ -725,7 +725,15 @@ fn write_motion_filter(x: &mut Xml, clip: &Clip, out_w: f64, out_h: f64) {
     };
     let mut keys = Vec::new();
     let mut fallback = false;
-    for segment in &plan.segments {
+    for (n, segment) in plan.segments.iter().enumerate() {
+        // Stretches cut hard into each other: hold the last picture up to the frame before, or
+        // Premiere would glide from one to the next.
+        if n > 0
+            && let (Some(&(t, scale, h, v, _)), before) = (keys.last(), segment.start - 1.0 / clip.rate)
+            && before > t
+        {
+            keys.push((before, scale, h, v, false));
+        }
         if let Some(path) = segment.paths.first() {
             fallback |= segment.paths.len() > 1;
             for key in &path.keyframes {

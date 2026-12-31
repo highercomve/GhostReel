@@ -202,6 +202,9 @@ pub struct Overlay {
     /// A caption's cue (anchors, edit state).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cue: Option<Cue>,
+    /// Word-by-word captions: the colour of the word being said (its times are `cue.words`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub highlight: Option<String>,
     /// A section card's background, `#rrggbb`: the whole frame is this colour behind the text.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub background: Option<String>,
@@ -302,10 +305,20 @@ pub fn frame_of(script: &Script) -> (u32, u32) {
     (w, h)
 }
 
+/// How much larger word-by-word captions are than ordinary ones, and the colour of the word being
+/// said, when nothing says otherwise.
+const WORDS_SCALE: f64 = 1.4;
+const WORDS_HIGHLIGHT: &str = "#ffc53d";
+
 /// Where captions go and how they look, for a frame.
 fn caption_placement(script: &Script, width: u32, height: u32) -> (ResolvedStyle, f64, f64, VAnchor) {
     let cap = script.captions.clone().unwrap_or_default();
-    let style = resolve(&caption_defaults(width, height, cap.size).merged(&cap.style));
+    let mut defaults = caption_defaults(width, height, cap.size);
+    if cap.words {
+        // A few words at a time have room to be read at a glance.
+        defaults.size = defaults.size.map(|s| s * WORDS_SCALE);
+    }
+    let style = resolve(&defaults.merged(&cap.style));
     let portrait = height > width;
     // A stacked cut puts its captions on the seam between the two faces.
     let at_seam = portrait && script.framing.as_ref().is_some_and(|f| f.layout == crate::framing::Layout::Stacked);
@@ -352,6 +365,7 @@ pub fn layout(script: &Script, cues: &[Cue]) -> Overlays {
                 v_anchor: VAnchor::Middle,
                 style,
                 cue: None,
+                highlight: None,
                 background: Some(script.card_background(beat)),
             });
         }
@@ -384,12 +398,15 @@ pub fn layout(script: &Script, cues: &[Cue]) -> Overlays {
             v_anchor: VAnchor::Middle,
             style,
             cue: None,
+            highlight: None,
             background: None,
         });
     }
 
     let (caption_style, caption_x, caption_y, caption_v_anchor) = caption_placement(script, width, height);
     let max_chars = max_line_chars(&caption_style, width, height);
+    let highlight =
+        script.captions.as_ref().filter(|c| c.words).map(|c| clean_color(c.highlight.as_deref(), WORDS_HIGHLIGHT));
     let captions = cues
         .iter()
         .map(|cue| {
@@ -411,6 +428,7 @@ pub fn layout(script: &Script, cues: &[Cue]) -> Overlays {
                 y: caption_y,
                 v_anchor: caption_v_anchor,
                 style: caption_style.clone(),
+                highlight: highlight.clone().filter(|_| !cue.words.is_empty()),
                 cue: Some(cue.clone()),
                 background: None,
             }
@@ -463,6 +481,45 @@ pub fn escape_ass_text(s: &str) -> String {
     out
 }
 
+/// What an overlay shows and when: its text for its whole time, or, word by word, the same text once
+/// for each word with that word in the highlight colour.
+fn spans(o: &Overlay) -> Vec<(f64, f64, String)> {
+    let plain = || o.lines.iter().map(|l| escape_ass_text(l)).collect::<Vec<_>>().join("\\N");
+    let words = o.cue.as_ref().map_or(&[][..], |c| &c.words);
+    let Some(color) = o.highlight.as_deref().filter(|_| !words.is_empty()) else {
+        return vec![(o.start_s, o.end_s, plain())];
+    };
+    let mut out = Vec::new();
+    for (i, at) in words.iter().enumerate() {
+        let start = if i == 0 { o.start_s } else { at.clamp(o.start_s, o.end_s) };
+        let end = words.get(i + 1).map_or(o.end_s, |n| n.clamp(o.start_s, o.end_s));
+        // ASS times are hundredths of a second: a shorter span would never show.
+        if end - start < 0.01 {
+            continue;
+        }
+        let mut n = 0;
+        let lines: Vec<String> = o
+            .lines
+            .iter()
+            .map(|l| {
+                let words = l.split_whitespace().map(|w| {
+                    let word = escape_ass_text(w);
+                    n += 1;
+                    if n - 1 == i {
+                        let (on, off) = (ass_color(color, 1.0), ass_color(&o.style.color, 1.0));
+                        format!("{{\\1c&H{}&}}{word}{{\\1c&H{}&}}", &on[4..], &off[4..])
+                    } else {
+                        word
+                    }
+                });
+                words.collect::<Vec<_>>().join(" ")
+            })
+            .collect();
+        out.push((start, end, lines.join("\\N")));
+    }
+    out
+}
+
 fn ass_style_line(name: &str, s: &ResolvedStyle, v: VAnchor, height: u32) -> String {
     let fs = s.size * height as f64;
     let (border_style, outline, shadow, outline_colour) = if s.boxed {
@@ -508,16 +565,17 @@ pub fn to_ass(ov: &Overlays, width: u32, height: u32) -> String {
             _ => "Caption",
         };
         let name = style_name(&o.style, o.v_anchor, prefix);
-        let text = o.lines.iter().map(|l| escape_ass_text(l)).collect::<Vec<_>>().join("\\N");
         let (px, py) = (o.x * width as f64, o.y * height as f64);
-        writeln!(
-            &mut events,
-            "Dialogue: {layer},{},{},{name},,0,0,0,,{{\\an{}\\pos({px:.1},{py:.1})}}{text}",
-            crate::preview::format_ass_time(o.start_s),
-            crate::preview::format_ass_time(o.end_s),
-            an(&o.style, o.v_anchor),
-        )
-        .unwrap();
+        for (start, end, text) in spans(o) {
+            writeln!(
+                &mut events,
+                "Dialogue: {layer},{},{},{name},,0,0,0,,{{\\an{}\\pos({px:.1},{py:.1})}}{text}",
+                crate::preview::format_ass_time(start),
+                crate::preview::format_ass_time(end),
+                an(&o.style, o.v_anchor),
+            )
+            .unwrap();
+        }
     }
     let mut ass = format!(
         "[Script Info]\n\
@@ -545,6 +603,7 @@ mod tests {
 
     fn script(w: i64, h: i64, text: Option<&str>) -> Script {
         Script {
+            zooms: false,
             title: "t".into(),
             target_duration_s: None,
             fps: None,
@@ -558,6 +617,7 @@ mod tests {
                 on_screen_text: text.map(Into::into),
                 title_layout: None,
                 clips: vec![ScriptClip {
+                    zoom: None,
                     exact: false,
                     gain_db: None,
                     sentences: None,
@@ -719,5 +779,31 @@ mod tests {
         assert_eq!(s.font, "Arial");
         assert_eq!(s.size, 0.055);
         assert_eq!(s.box_opacity, 1.0);
+    }
+
+    #[test]
+    fn word_captions_light_up_one_word_at_a_time() {
+        let mut s = script(1080, 1920, None);
+        s.captions = Some(CaptionStyle { words: true, ..Default::default() });
+        let cue =
+            Cue { start_s: 1.0, end_s: 2.0, text: "never {left}".into(), words: vec![1.0, 1.4], ..Default::default() };
+        let ov = layout(&s, std::slice::from_ref(&cue));
+        assert_eq!(ov.captions[0].highlight.as_deref(), Some("#ffc53d"));
+        let ass = to_ass(&ov, 1080, 1920);
+        let lines: Vec<&str> = ass.lines().filter(|l| l.starts_with("Dialogue")).collect();
+        assert_eq!(lines.len(), 2, "{ass}");
+        assert!(
+            lines[0].contains("0:00:01.00,0:00:01.40") && lines[0].contains("{\\1c&H3DC5FF&}never{\\1c&HFFFFFF&}"),
+            "{}",
+            lines[0]
+        );
+        assert!(
+            lines[1].contains("0:00:01.40,0:00:02.00") && lines[1].contains("never {\\1c&H3DC5FF&}\\{left\\}"),
+            "{}",
+            lines[1]
+        );
+        s.captions = Some(CaptionStyle::default());
+        let ov = layout(&s, &[cue]);
+        assert!(ov.captions[0].highlight.is_none() && ov.caption_style.size < 0.04, "off: as before");
     }
 }

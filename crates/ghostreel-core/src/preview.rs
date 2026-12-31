@@ -833,6 +833,9 @@ pub fn render_preview(
         "scale={proxy_w}:{proxy_h}:force_original_aspect_ratio=decrease,pad={proxy_w}:{proxy_h}:(ow-iw)/2:(oh-ih)/2:black,setsar=1,{fps_tail}"
     );
 
+    // One entry per clip, in the order the segments play them (cards have none).
+    let mut zooms = crate::zoom::steps_for_script(db, &stored.script)?.into_iter();
+
     for (i, seg) in segments.iter().enumerate() {
         if opts.cancel.as_ref().is_some_and(|c| c.load(Ordering::SeqCst)) {
             return Err(Error::Preview("cancelled".into()));
@@ -891,20 +894,18 @@ pub fn render_preview(
 
         // A framed clip is cropped along its path instead of letterboxed; the path is part of
         // the proxy's name, so moving a face or changing the layout builds a new one.
-        let plan = match &seg.framing {
-            Some(fr) => crate::framing::plan_clip(
-                db,
-                Some(ffmpeg),
-                Some(&seg.path),
-                seg.video_id,
-                seg.in_s,
-                seg.out_s,
-                fr,
-                proj_w as f64,
-                proj_h as f64,
-            )?,
-            None => None,
-        };
+        let plan = crate::zoom::plan_clip(
+            db,
+            Some(ffmpeg),
+            Some(&seg.path),
+            seg.video_id,
+            seg.in_s,
+            seg.out_s,
+            seg.framing.as_ref(),
+            &zooms.next().unwrap_or_default(),
+            proj_w as f64,
+            proj_h as f64,
+        )?;
         let vf = match &plan {
             Some(p) => format!("{},{fps_tail}", p.ffmpeg_filter(proxy_w, proxy_h)),
             None => letterbox_vf.clone(),
@@ -1543,6 +1544,7 @@ mod tests {
         // 1.51s = 37.75 frames -> rounds to 38 frames = 1.52s
         // Beat 2: clip 3 (5.0..7.0) -> 2.0s = 50 frames
         let script = Script {
+            zooms: false,
             framing: None,
             captions: None,
             title_style: None,
@@ -1562,6 +1564,7 @@ mod tests {
                     title_layout: None,
                     clips: vec![
                         script::ScriptClip {
+                            zoom: None,
                             exact: false,
                             gain_db: None,
                             sentences: None,
@@ -1574,6 +1577,7 @@ mod tests {
                             tracks: None,
                         },
                         script::ScriptClip {
+                            zoom: None,
                             exact: false,
                             gain_db: None,
                             sentences: None,
@@ -1597,6 +1601,7 @@ mod tests {
                     on_screen_text: None,
                     title_layout: None,
                     clips: vec![script::ScriptClip {
+                        zoom: None,
                         exact: false,
                         gain_db: None,
                         sentences: None,
@@ -1943,6 +1948,7 @@ mod tests {
         // Beat 1: clip A (0.5..2.5, duration 2.0s), audio=source, with on_screen_text + narration
         // Beat 2: clip B (0.0..1.5, duration 1.5s)
         let script = Script {
+            zooms: false,
             framing: None,
             captions: None,
             title_style: None,
@@ -1961,6 +1967,7 @@ mod tests {
                     on_screen_text: Some("Preview Title".into()),
                     title_layout: None,
                     clips: vec![script::ScriptClip {
+                        zoom: None,
                         exact: false,
                         gain_db: None,
                         sentences: None,
@@ -1983,6 +1990,7 @@ mod tests {
                     on_screen_text: None,
                     title_layout: None,
                     clips: vec![script::ScriptClip {
+                        zoom: None,
                         exact: false,
                         gain_db: None,
                         sentences: None,
@@ -2391,6 +2399,7 @@ mod tests {
     fn only_a_hold_outside_a_bed_is_planned_as_one() {
         let seg = |why: Option<&str>, audio: Audio, bed: bool| {
             let mut s = script::Script {
+                zooms: false,
                 title: "t".into(),
                 target_duration_s: None,
                 fps: None,
@@ -2404,6 +2413,7 @@ mod tests {
                     on_screen_text: None,
                     title_layout: None,
                     clips: vec![script::ScriptClip {
+                        zoom: None,
                         exact: false,
                         gain_db: None,
                         sentences: None,

@@ -538,6 +538,16 @@ pub fn script_json_schema() -> Value {
         "properties": {
             "title": { "type": "string" },
             "target_duration_s": { "type": "number" },
+            "width": { "type": "integer" },
+            "height": { "type": "integer" },
+            "framing": {
+                "type": "object",
+                "properties": {
+                    "layout": { "type": "string", "enum": ["follow_speaker", "stacked", "fixed", "screen", "fit"] }
+                },
+                "required": ["layout"],
+                "additionalProperties": false
+            },
             "beats": {
                 "type": "array",
                 "items": {
@@ -1923,6 +1933,13 @@ async fn run_turn_inner(
         };
     }
 
+    // The cut an answer replaces, for what the answer leaves out.
+    macro_rules! replaced {
+        () => {
+            repair::replaced(&ctx.db, session.saved_script, baseline_script.as_ref())
+        };
+    }
+
     match &mut ctx.backend {
         ChatBackend::Server { url, model, api_key, ctx_tokens } => {
             let client = reqwest::Client::builder()
@@ -2158,7 +2175,8 @@ async fn run_turn_inner(
                     request_started.elapsed().as_secs_f64(),
                 ));
                 let content = v["choices"][0]["message"]["content"].as_str().unwrap_or_default().to_string();
-                let first = repair::normalise(&ctx.db, &rules!(), repair::Answer::Text(content.clone()));
+                let first =
+                    repair::normalise(&ctx.db, &rules!(), repair::Answer::Text(content.clone()), replaced!().as_ref());
 
                 // Grounding + pacing check, redraft once on the server backend
                 on_event(ChatEvent::Validating);
@@ -2212,9 +2230,12 @@ async fn run_turn_inner(
                         ));
                         let retry_content =
                             rv["choices"][0]["message"]["content"].as_str().unwrap_or_default().to_string();
-                        if let repair::Ready::Draft(redraft) =
-                            repair::normalise(&ctx.db, &rules!(), repair::Answer::Text(retry_content))
-                        {
+                        if let repair::Ready::Draft(redraft) = repair::normalise(
+                            &ctx.db,
+                            &rules!(),
+                            repair::Answer::Text(retry_content),
+                            replaced!().as_ref(),
+                        ) {
                             // The redraft used to be accepted whatever it was, so a model that
                             // answered one complaint by breaking something else quietly won. Keep it
                             // only when it is better by the same measure the eval uses.
@@ -2266,7 +2287,7 @@ async fn run_turn_inner(
                 on_event: &mut *on_event,
                 cancel: ctx.cancel.clone(),
             };
-            delivered = repair::deliver(&mut ctx.db, &rules!(), &mut transport, first).await?;
+            delivered = repair::deliver(&mut ctx.db, &rules!(), &mut transport, first, session.saved_script).await?;
             raw_reply = last_assistant_text;
         }
         ChatBackend::Local { helper, ctx_tokens, think } => {
@@ -2498,7 +2519,7 @@ async fn run_turn_inner(
             on_event(ChatEvent::Validating);
 
             if let Some(first) = first {
-                let mut first = repair::normalise(&ctx.db, &rules!(), first);
+                let mut first = repair::normalise(&ctx.db, &rules!(), first, replaced!().as_ref());
                 // Redraft once against the same checks the server backend uses. Without this the
                 // local model's first answer is final, and its usual miss — beats with a purpose
                 // but no narration — reached the user as a finished script full of silent beats.
@@ -2549,8 +2570,12 @@ async fn run_turn_inner(
                                 )
                                 .await
                             && let Ok(LocalAction::Final { script }) = serde_json::from_str::<LocalAction>(&retry_str)
-                            && let redraft @ repair::Ready::Draft(_) =
-                                repair::normalise(&ctx.db, &rules!(), repair::Answer::Script(script))
+                            && let redraft @ repair::Ready::Draft(_) = repair::normalise(
+                                &ctx.db,
+                                &rules!(),
+                                repair::Answer::Script(script),
+                                replaced!().as_ref(),
+                            )
                         {
                             first = redraft;
                         }
@@ -2568,8 +2593,14 @@ async fn run_turn_inner(
                     on_event: &mut *on_event,
                     cancel: ctx.cancel.clone(),
                 };
-                delivered =
-                    repair::deliver(&mut ctx.db, &rules!(), &mut transport, repair::Answer::Ready(first)).await?;
+                delivered = repair::deliver(
+                    &mut ctx.db,
+                    &rules!(),
+                    &mut transport,
+                    repair::Answer::Ready(first),
+                    session.saved_script,
+                )
+                .await?;
             }
         }
         ChatBackend::Cli(agent) => {
@@ -2798,6 +2829,7 @@ async fn run_turn_inner(
 
             on_event(ChatEvent::Validating);
             if let Some(first) = first {
+                let saved_before = session.saved_script;
                 let mut transport = CliTransport {
                     agent,
                     env: &cli_env,
@@ -2809,7 +2841,7 @@ async fn run_turn_inner(
                     final_schema: &final_schema_json,
                     cancel: ctx.cancel.clone(),
                 };
-                delivered = repair::deliver(&mut ctx.db, &rules!(), &mut transport, first).await?;
+                delivered = repair::deliver(&mut ctx.db, &rules!(), &mut transport, first, saved_before).await?;
             }
         }
     }
@@ -3408,6 +3440,7 @@ mod tests {
             on_screen_text: None,
             title_layout: None,
             clips: vec![ScriptClip {
+                zoom: None,
                 exact: false,
                 gain_db: None,
                 sentences: None,
@@ -3424,6 +3457,7 @@ mod tests {
             card: None,
         };
         let script = Script {
+            zooms: false,
             framing: None,
             captions: None,
             title_style: None,
@@ -3457,6 +3491,7 @@ mod tests {
             )
             .unwrap();
         let script = Script {
+            zooms: false,
             framing: None,
             captions: None,
             title_style: None,
@@ -3475,6 +3510,7 @@ mod tests {
                 title_layout: None,
                 // Muted pictures under somebody else's voice: what they say is irrelevant.
                 clips: vec![ScriptClip {
+                    zoom: None,
                     exact: false,
                     gain_db: None,
                     sentences: None,
@@ -3541,6 +3577,7 @@ mod tests {
             on_screen_text: None,
             title_layout: None,
             clips: vec![ScriptClip {
+                zoom: None,
                 exact: false,
                 gain_db: None,
                 sentences: None,
@@ -3557,6 +3594,7 @@ mod tests {
             card: None,
         };
         let mut script = Script {
+            zooms: false,
             framing: None,
             captions: None,
             title_style: None,
@@ -3626,6 +3664,7 @@ mod tests {
             on_screen_text: None,
             title_layout: None,
             clips: vec![ScriptClip {
+                zoom: None,
                 exact: false,
                 gain_db: None,
                 sentences: None,
@@ -3644,6 +3683,7 @@ mod tests {
         // Two beats of 90 s against a 10 s target: hopeless, and dropping to one would not be
         // the script any more. The score reports the overrun instead.
         let mut script = Script {
+            zooms: false,
             framing: None,
             captions: None,
             title_style: None,
@@ -3696,6 +3736,7 @@ mod tests {
                 .unwrap();
         }
         let clip = |in_s: f64, out_s: f64| ScriptClip {
+            zoom: None,
             exact: false,
             gain_db: None,
             sentences: None,
@@ -3708,6 +3749,7 @@ mod tests {
             tracks: None,
         };
         let mut script = Script {
+            zooms: false,
             framing: None,
             captions: None,
             title_style: None,
@@ -3783,6 +3825,7 @@ mod tests {
             )
             .unwrap();
         let mut script = Script {
+            zooms: false,
             framing: None,
             captions: None,
             title_style: None,
@@ -3801,6 +3844,7 @@ mod tests {
                 title_layout: None,
                 notes: None,
                 clips: vec![ScriptClip {
+                    zoom: None,
                     exact: false,
                     gain_db: None,
                     sentences: None,
@@ -3890,6 +3934,7 @@ mod tests {
             )
             .unwrap();
         let mut script = Script {
+            zooms: false,
             framing: None,
             captions: None,
             title_style: None,
@@ -3950,6 +3995,7 @@ mod tests {
             )
             .unwrap();
         let mut script = Script {
+            zooms: false,
             framing: None,
             captions: None,
             title_style: None,
@@ -3968,6 +4014,7 @@ mod tests {
                 title_layout: None,
                 notes: None,
                 clips: vec![ScriptClip {
+                    zoom: None,
                     exact: false,
                     gain_db: None,
                     sentences: None,
@@ -4012,6 +4059,7 @@ mod tests {
             title_layout: None,
             notes: None,
             clips: vec![ScriptClip {
+                zoom: None,
                 exact: false,
                 gain_db: None,
                 sentences: None,
@@ -4027,6 +4075,7 @@ mod tests {
             card: None,
         };
         let script_of = |b: Beat| Script {
+            zooms: false,
             framing: None,
             captions: None,
             title_style: None,
@@ -4327,6 +4376,7 @@ mod tests {
         // No transcript: nothing to cut into, so the bed is simply trimmed to its pictures.
         let db = Db::open_in_memory().unwrap();
         let mut script = Script {
+            zooms: false,
             framing: None,
             captions: None,
             title_style: None,
@@ -4345,6 +4395,7 @@ mod tests {
                 title_layout: None,
                 notes: None,
                 clips: vec![ScriptClip {
+                    zoom: None,
                     exact: false,
                     gain_db: None,
                     sentences: None,
@@ -4391,6 +4442,7 @@ mod tests {
             card: None,
         };
         let mut script = Script {
+            zooms: false,
             framing: None,
             captions: None,
             title_style: None,
@@ -4437,6 +4489,7 @@ mod tests {
                 .unwrap();
         }
         let mut script = Script {
+            zooms: false,
             framing: None,
             captions: None,
             title_style: None,
@@ -4457,6 +4510,7 @@ mod tests {
                 // Her face for 4 s, then two pictures of what she is describing.
                 clips: vec![
                     ScriptClip {
+                        zoom: None,
                         exact: false,
                         gain_db: None,
                         sentences: None,
@@ -4469,6 +4523,7 @@ mod tests {
                         tracks: None,
                     },
                     ScriptClip {
+                        zoom: None,
                         exact: false,
                         gain_db: None,
                         sentences: None,
@@ -4481,6 +4536,7 @@ mod tests {
                         tracks: None,
                     },
                     ScriptClip {
+                        zoom: None,
                         exact: false,
                         gain_db: None,
                         sentences: None,
@@ -4562,6 +4618,7 @@ mod tests {
                 .unwrap();
         }
         let mut script = Script {
+            zooms: false,
             framing: None,
             captions: None,
             title_style: None,
@@ -4581,6 +4638,7 @@ mod tests {
                 notes: None,
                 clips: vec![
                     ScriptClip {
+                        zoom: None,
                         exact: false,
                         gain_db: None,
                         sentences: None,
@@ -4593,6 +4651,7 @@ mod tests {
                         tracks: None,
                     },
                     ScriptClip {
+                        zoom: None,
                         exact: false,
                         gain_db: None,
                         sentences: None,
@@ -4624,6 +4683,7 @@ mod tests {
         let db = Db::open_in_memory().unwrap();
         db.conn.execute("INSERT INTO videos(id, content_hash, size, duration_s) VALUES (1, 'h', 1, 60.0)", []).unwrap();
         let mut script = Script {
+            zooms: false,
             framing: None,
             captions: None,
             title_style: None,
@@ -4642,6 +4702,7 @@ mod tests {
                 title_layout: None,
                 notes: None,
                 clips: vec![ScriptClip {
+                    zoom: None,
                     exact: false,
                     gain_db: None,
                     sentences: None,
@@ -4749,6 +4810,7 @@ mod tests {
         let mut grounding = Grounding::default();
         grounding.add(1, 0.0, 18.6);
         let mut script = Script {
+            zooms: false,
             framing: None,
             captions: None,
             title_style: None,
@@ -4767,6 +4829,7 @@ mod tests {
                 title_layout: None,
                 notes: None,
                 clips: vec![ScriptClip {
+                    zoom: None,
                     exact: false,
                     gain_db: None,
                     sentences: None,
@@ -4971,6 +5034,7 @@ for line in sys.stdin:
         // The model opened nothing, so nothing is grounded by tool results.
         let grounding = Grounding::default();
         let clip = |in_s: f64, out_s: f64| ScriptClip {
+            zoom: None,
             exact: false,
             gain_db: None,
             sentences: None,
@@ -4983,6 +5047,7 @@ for line in sys.stdin:
             tracks: None,
         };
         let mut script = Script {
+            zooms: false,
             framing: None,
             captions: None,
             title_style: None,
@@ -5076,6 +5141,7 @@ for line in sys.stdin:
     fn pacing_redraft_and_trim() {
         use crate::script::{Audio, Beat, ScriptClip};
         let clip = |in_s: f64, out_s: f64| ScriptClip {
+            zoom: None,
             exact: false,
             gain_db: None,
             sentences: None,
@@ -5088,6 +5154,7 @@ for line in sys.stdin:
             tracks: None,
         };
         let mut s = Script {
+            zooms: false,
             framing: None,
             captions: None,
             title_style: None,
@@ -5276,6 +5343,7 @@ for line in sys.stdin:
             db.conn.execute("INSERT INTO frames(video_id, t_s, description_json) VALUES (1, ?1, '{}')", [t]).unwrap();
         }
         let clip = |in_s: f64, out_s: f64, audio| ScriptClip {
+            zoom: None,
             exact: false,
             gain_db: None,
             sentences: None,
@@ -5288,6 +5356,7 @@ for line in sys.stdin:
             framing: None,
         };
         let script = Script {
+            zooms: false,
             framing: None,
             captions: None,
             title_style: None,
@@ -5382,6 +5451,7 @@ for line in sys.stdin:
             .unwrap();
         db.conn.execute("INSERT INTO frames(video_id, t_s, description_json) VALUES (1, 20.0, '{}')", []).unwrap();
         let clip = |in_s: f64, out_s: f64| ScriptClip {
+            zoom: None,
             exact: false,
             gain_db: None,
             sentences: None,
@@ -5405,6 +5475,7 @@ for line in sys.stdin:
             card: None,
         };
         let mut s = Script {
+            zooms: false,
             framing: None,
             captions: None,
             title_style: None,
@@ -5564,6 +5635,7 @@ for line in sys.stdin:
         db.conn.execute("INSERT INTO videos(id, content_hash, size, duration_s) VALUES (1,'h',1,120.0)", []).unwrap();
 
         let mut script = Script {
+            zooms: false,
             framing: None,
             captions: None,
             title_style: None,
@@ -5582,6 +5654,7 @@ for line in sys.stdin:
                 title_layout: None,
                 notes: None,
                 clips: vec![ScriptClip {
+                    zoom: None,
                     exact: false,
                     gain_db: None,
                     sentences: None,
@@ -5640,6 +5713,7 @@ for line in sys.stdin:
             // A beat that ends on someone speaking: the case a hold is for. A last picture that
             // is already silent has ended the piece by itself and is left alone.
             clips: vec![ScriptClip {
+                zoom: None,
                 exact: false,
                 gain_db: None,
                 sentences: None,
@@ -5655,6 +5729,7 @@ for line in sys.stdin:
             card: None,
         };
         let script_of = |b: Beat| Script {
+            zooms: false,
             framing: None,
             captions: None,
             title_style: None,
@@ -5694,6 +5769,7 @@ for line in sys.stdin:
         let db = Db::open_in_memory().unwrap();
         db.conn.execute("INSERT INTO videos(id, content_hash, size, duration_s) VALUES (1,'h',1,600.0)", []).unwrap();
         let mut s = Script {
+            zooms: false,
             framing: None,
             captions: None,
             title_style: None,
@@ -5712,6 +5788,7 @@ for line in sys.stdin:
                 title_layout: None,
                 notes: None,
                 clips: vec![ScriptClip {
+                    zoom: None,
                     exact: false,
                     gain_db: None,
                     sentences: None,
@@ -5749,6 +5826,7 @@ for line in sys.stdin:
     fn pictures_do_not_outlast_the_voice_carrying_them() {
         use crate::script::{Audio, AudioBed, Beat, ScriptClip};
         let mut script = Script {
+            zooms: false,
             framing: None,
             captions: None,
             title_style: None,
@@ -5769,6 +5847,7 @@ for line in sys.stdin:
                 // Her face, then a cutaway: 14.5 s of picture over 11.9 s of voice.
                 clips: vec![
                     ScriptClip {
+                        zoom: None,
                         exact: false,
                         gain_db: None,
                         sentences: None,
@@ -5781,6 +5860,7 @@ for line in sys.stdin:
                         tracks: None,
                     },
                     ScriptClip {
+                        zoom: None,
                         exact: false,
                         gain_db: None,
                         sentences: None,
@@ -5823,6 +5903,7 @@ for line in sys.stdin:
     fn a_beat_whose_voice_covers_little_of_it_is_left_alone() {
         use crate::script::{Audio, AudioBed, Beat, ScriptClip};
         let mut script = Script {
+            zooms: false,
             framing: None,
             captions: None,
             title_style: None,
@@ -5843,6 +5924,7 @@ for line in sys.stdin:
                 // 40 s of pictures over 8 s of voice.
                 clips: vec![
                     ScriptClip {
+                        zoom: None,
                         exact: false,
                         gain_db: None,
                         sentences: None,
@@ -5855,6 +5937,7 @@ for line in sys.stdin:
                         tracks: None,
                     },
                     ScriptClip {
+                        zoom: None,
                         exact: false,
                         gain_db: None,
                         sentences: None,
@@ -5867,6 +5950,7 @@ for line in sys.stdin:
                         tracks: None,
                     },
                     ScriptClip {
+                        zoom: None,
                         exact: false,
                         gain_db: None,
                         sentences: None,
@@ -5903,6 +5987,7 @@ for line in sys.stdin:
     fn a_cutaway_is_dropped_only_when_trimming_cannot_reach() {
         use crate::script::{Audio, AudioBed, Beat, ScriptClip};
         let mut script = Script {
+            zooms: false,
             framing: None,
             captions: None,
             title_style: None,
@@ -5924,6 +6009,7 @@ for line in sys.stdin:
                 // the two shots to reach it without one of them going.
                 clips: vec![
                     ScriptClip {
+                        zoom: None,
                         exact: false,
                         gain_db: None,
                         sentences: None,
@@ -5936,6 +6022,7 @@ for line in sys.stdin:
                         tracks: None,
                     },
                     ScriptClip {
+                        zoom: None,
                         exact: false,
                         gain_db: None,
                         sentences: None,
@@ -5978,6 +6065,7 @@ for line in sys.stdin:
     fn a_narrated_beat_keeps_its_pictures() {
         use crate::script::{Audio, AudioBed, Beat, ScriptClip};
         let mut script = Script {
+            zooms: false,
             framing: None,
             captions: None,
             title_style: None,
@@ -5996,6 +6084,7 @@ for line in sys.stdin:
                 title_layout: None,
                 notes: None,
                 clips: vec![ScriptClip {
+                    zoom: None,
                     exact: false,
                     gain_db: None,
                     sentences: None,
@@ -6044,6 +6133,7 @@ for line in sys.stdin:
 
         // A beat of 25 s of pictures, with her voice under it cut off at 28.4 s — mid-sentence.
         let mut script = Script {
+            zooms: false,
             framing: None,
             captions: None,
             title_style: None,
@@ -6063,6 +6153,7 @@ for line in sys.stdin:
                 notes: None,
                 clips: vec![
                     ScriptClip {
+                        zoom: None,
                         exact: false,
                         gain_db: None,
                         sentences: None,
@@ -6075,6 +6166,7 @@ for line in sys.stdin:
                         tracks: None,
                     },
                     ScriptClip {
+                        zoom: None,
                         exact: false,
                         gain_db: None,
                         sentences: None,
@@ -6126,6 +6218,7 @@ for line in sys.stdin:
             .unwrap();
 
         let mut script = Script {
+            zooms: false,
             framing: None,
             captions: None,
             title_style: None,
@@ -6145,6 +6238,7 @@ for line in sys.stdin:
                 notes: None,
                 // Only 12 s of pictures.
                 clips: vec![ScriptClip {
+                    zoom: None,
                     exact: false,
                     gain_db: None,
                     sentences: None,

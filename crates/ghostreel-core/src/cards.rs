@@ -116,6 +116,7 @@ mod tests {
             on_screen_text: None,
             title_layout: None,
             clips: vec![ScriptClip {
+                zoom: None,
                 exact: false,
                 gain_db: None,
                 video_id,
